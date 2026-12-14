@@ -1,0 +1,21 @@
+-- One row per company server this device works for.
+-- A NULL server_url means a local-only account that has not been connected to a server yet.
+-- All timestamps are UTC epoch milliseconds.
+CREATE TABLE server_account (
+    id TEXT NOT NULL PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    server_url TEXT,
+    employee_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+);
+
+selectActive:
+SELECT * FROM server_account
+WHERE deleted_at IS NULL
+ORDER BY created_at;
+
+insert:
+INSERT INTO server_account (id, display_name, server_url, employee_id, created_at, updated_at, deleted_at)
+VALUES (?, ?, ?, ?, ?, ?, NULL);

@@ -1,0 +1,62 @@
+package com.timewatch.shared.model
+
+import com.timewatch.shared.time.TimeRange
+import kotlinx.datetime.Instant
+import kotlin.time.Duration
+
+/** A break inside a [TimeEntry]. [end] is null while the break is in progress. */
+data class Pause(
+    val id: String,
+    val entryId: String,
+    val start: Instant,
+    val end: Instant?,
+) {
+    val isActive: Boolean get() = end == null
+}
+
+/**
+ * One worked interval. [end] is null while the user is punched in.
+ * Worked time is the interval minus every pause that falls inside it.
+ */
+data class TimeEntry(
+    val id: String,
+    val accountId: String,
+    val start: Instant,
+    val end: Instant?,
+    val note: String,
+    val pauses: List<Pause>,
+) {
+    val isRunning: Boolean get() = end == null
+    val activePause: Pause? get() = pauses.firstOrNull { it.isActive }
+    val isPaused: Boolean get() = activePause != null
+
+    /** The entry's own span, using [now] as the end while running. */
+    fun span(now: Instant): TimeRange = TimeRange(start, maxOf(start, end ?: now))
+
+    /** Total time worked in this entry, breaks excluded. */
+    fun worked(now: Instant): Duration = workedWithin(span(now), now)
+
+    /** Total break time in this entry. */
+    fun paused(now: Instant): Duration = pausedWithin(span(now), now)
+
+    /** Elapsed time of the break currently in progress, or zero. */
+    fun currentPauseElapsed(now: Instant): Duration =
+        activePause?.let { now - it.start }?.coerceAtLeast(Duration.ZERO) ?: Duration.ZERO
+
+    /** Worked time that falls inside [range] — used for day/week/year totals across midnight. */
+    fun workedWithin(range: TimeRange, now: Instant): Duration {
+        val clipped = span(now).intersect(range) ?: return Duration.ZERO
+        return (clipped.duration - pausedWithin(clipped, now)).coerceAtLeast(Duration.ZERO)
+    }
+
+    private fun pausedWithin(range: TimeRange, now: Instant): Duration =
+        pauses.fold(Duration.ZERO) { total, pause ->
+            val pauseEnd = maxOf(pause.start, pause.end ?: now)
+            val clipped = TimeRange(pause.start, pauseEnd).intersect(range)
+            total + (clipped?.duration ?: Duration.ZERO)
+        }
+}
+
+/** Sum of worked time of all entries inside [range]. */
+fun List<TimeEntry>.totalWorked(range: TimeRange, now: Instant): Duration =
+    fold(Duration.ZERO) { total, entry -> total + entry.workedWithin(range, now) }

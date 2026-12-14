@@ -1,0 +1,213 @@
+package com.timewatch.app.ui.home
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.timewatch.app.ui.EntriesViewModel
+import com.timewatch.app.ui.Fmt
+import com.timewatch.app.ui.appViewModel
+import com.timewatch.app.ui.components.EditTarget
+import com.timewatch.app.ui.components.EntryEditor
+import com.timewatch.app.ui.components.EntryRow
+import com.timewatch.app.ui.components.StatTile
+import com.timewatch.app.ui.components.TimePickerDialogFor
+import com.timewatch.shared.time.formatHm
+import com.timewatch.shared.time.formatHms
+import kotlinx.datetime.Clock
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Duration
+
+private enum class PickFor { StartedAt, StoppedAt }
+
+@Composable
+fun HomeScreen() {
+    val vm = appViewModel { HomeViewModel(it) }
+    val entriesVm = appViewModel { EntriesViewModel(it) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    var pickFor by remember { mutableStateOf<PickFor?>(null) }
+    var editing by remember { mutableStateOf<EditTarget?>(null) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { TimerCard(state) }
+        item {
+            Controls(
+                state = state,
+                onPunchIn = vm::punchIn,
+                onStartedAt = { pickFor = PickFor.StartedAt },
+                onPunchOut = vm::punchOut,
+                onStoppedAt = { pickFor = PickFor.StoppedAt },
+                onTogglePause = vm::togglePause,
+            )
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatTile("Today", state.today, Modifier.weight(1f))
+                StatTile("This week", state.week, Modifier.weight(1f))
+                StatTile("This year", state.year, Modifier.weight(1f))
+            }
+        }
+        item {
+            Text(
+                "Today's records",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        if (state.loaded && state.todayEntries.isEmpty()) {
+            item {
+                Text("No entries yet today.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        items(state.todayEntries, key = { it.entry.id }) { item ->
+            EntryRow(item, state.timeZone, onClick = { editing = EditTarget.Existing(item.entry) })
+        }
+    }
+
+    pickFor?.let { mode ->
+        val nowTime = Clock.System.now().toLocalDateTime(state.timeZone).time
+        TimePickerDialogFor(
+            title = if (mode == PickFor.StartedAt) "Started at" else "Stopped at",
+            initial = nowTime,
+            onPick = { if (mode == PickFor.StartedAt) vm.punchInAt(it) else vm.punchOutAt(it) },
+            onDismiss = { pickFor = null },
+        )
+    }
+    editing?.let { EntryEditor(it, entriesVm, state.timeZone, onClose = { editing = null }) }
+}
+
+@Composable
+private fun TimerCard(state: HomeUiState) {
+    val running = state.running
+    val paused = running?.isPaused == true
+    val colors = when {
+        paused -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+        running != null -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        else -> CardDefaults.cardColors()
+    }
+    Card(colors = colors, modifier = Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 24.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                when {
+                    paused -> "On break"
+                    running != null -> "Working since ${Fmt.time(running.start, state.timeZone)}"
+                    else -> "Not punched in"
+                },
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                state.currentWorked.formatHms(),
+                fontSize = 56.sp,
+                fontWeight = FontWeight.Light,
+                style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
+            )
+            if (paused) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Pause, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "Break ${state.currentPause.formatHms()}",
+                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                    )
+                }
+            }
+            if (state.currentBreaks > Duration.ZERO) {
+                Text(
+                    "Total breaks ${state.currentBreaks.formatHm()}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Controls(
+    state: HomeUiState,
+    onPunchIn: () -> Unit,
+    onStartedAt: () -> Unit,
+    onPunchOut: () -> Unit,
+    onStoppedAt: () -> Unit,
+    onTogglePause: () -> Unit,
+) {
+    val running = state.running
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (running == null) {
+                Button(
+                    onClick = onPunchIn,
+                    enabled = state.loaded,
+                    modifier = Modifier.weight(1f).height(56.dp),
+                ) { ButtonContent(Icons.Filled.PlayArrow, "Punch in") }
+                OutlinedButton(
+                    onClick = onStartedAt,
+                    enabled = state.loaded,
+                    modifier = Modifier.weight(1f).height(56.dp),
+                ) { ButtonContent(Icons.Filled.Schedule, "Started at…") }
+            } else {
+                Button(
+                    onClick = onPunchOut,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.weight(1f).height(56.dp),
+                ) { ButtonContent(Icons.Filled.Stop, "Punch out") }
+                OutlinedButton(
+                    onClick = onStoppedAt,
+                    modifier = Modifier.weight(1f).height(56.dp),
+                ) { ButtonContent(Icons.Filled.Schedule, "Stopped at…") }
+            }
+        }
+        if (running != null) {
+            FilledTonalButton(onClick = onTogglePause, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                if (running.isPaused) ButtonContent(Icons.Filled.PlayArrow, "Resume work")
+                else ButtonContent(Icons.Filled.Pause, "Pause")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ButtonContent(icon: ImageVector, text: String) {
+    Icon(icon, contentDescription = null)
+    Spacer(Modifier.width(8.dp))
+    Text(text)
+}

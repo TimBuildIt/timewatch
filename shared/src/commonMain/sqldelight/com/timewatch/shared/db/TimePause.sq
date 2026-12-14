@@ -1,0 +1,43 @@
+-- A break inside a time entry. Its duration is subtracted from the entry's worked time.
+CREATE TABLE time_pause (
+    id TEXT NOT NULL PRIMARY KEY,
+    entry_id TEXT NOT NULL REFERENCES time_entry(id),
+    start_at INTEGER NOT NULL,
+    end_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1,
+    CHECK (end_at IS NULL OR end_at >= start_at)
+);
+
+CREATE INDEX time_pause_entry ON time_pause(entry_id);
+
+selectForEntry:
+SELECT * FROM time_pause
+WHERE entry_id = ? AND deleted_at IS NULL
+ORDER BY start_at;
+
+selectForRange:
+SELECT time_pause.* FROM time_pause
+JOIN time_entry ON time_entry.id = time_pause.entry_id
+WHERE time_entry.account_id = :accountId
+  AND time_entry.deleted_at IS NULL
+  AND time_pause.deleted_at IS NULL
+  AND time_entry.start_at < :rangeEnd
+  AND (time_entry.end_at IS NULL OR time_entry.end_at > :rangeStart)
+ORDER BY time_pause.start_at;
+
+insert:
+INSERT INTO time_pause (id, entry_id, start_at, end_at, created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, NULL, ?, ?, NULL, 1);
+
+updateEnd:
+UPDATE time_pause
+SET end_at = :endAt, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
+
+softDeleteForEntry:
+UPDATE time_pause
+SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1
+WHERE entry_id = :entryId AND deleted_at IS NULL;
