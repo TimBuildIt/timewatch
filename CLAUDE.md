@@ -150,4 +150,11 @@ Do not build the backend or complex synchronization before the basic local appli
 - Discuss major technology or architecture changes before implementing them.
 - Do not overengineer hypothetical future features, but avoid choices that unnecessarily restrict future expansion.
 
+
+## UI Rules
+
+-Prioritize squared off elements
+-Use brighter colors for buttons and things i don't like pastels
+-Support material colors and things
+
 **Core priorities:** Reliable data, offline operation, independent company servers, self-hosting, cross-platform support, and long-term maintainability.

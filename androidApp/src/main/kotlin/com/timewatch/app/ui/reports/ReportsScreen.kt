@@ -38,14 +38,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.timewatch.app.TimewatchApp
+import com.timewatch.app.ui.CatalogViewModel
 import com.timewatch.app.ui.EntriesViewModel
 import com.timewatch.app.ui.Fmt
 import com.timewatch.app.ui.LocalDateSaver
 import com.timewatch.app.ui.appViewModel
+import com.timewatch.app.ui.components.PickerField
+import com.timewatch.app.ui.components.PickerOption
 import com.timewatch.app.ui.components.pickerMillisToDate
 import com.timewatch.app.ui.components.toPickerMillis
 import com.timewatch.app.ui.rememberNow
 import com.timewatch.shared.report.ReportBuilder
+import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.time.Periods
 import com.timewatch.shared.time.formatDecimalHours
 import com.timewatch.shared.time.formatHm
@@ -79,7 +83,11 @@ fun ReportsScreen() {
     val vm = appViewModel { EntriesViewModel(it) }
     val context = LocalContext.current
     val container = (context.applicationContext as TimewatchApp).container
-    val periods = remember { vm.periods }
+    val catalogVm = appViewModel { CatalogViewModel(it) }
+    val catalog by catalogVm.catalog.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val periods = remember(settings.firstDayOfWeek) { vm.periods }
+    var clientId by rememberSaveable { mutableStateOf<String?>(null) }
     val now by rememberNow()
     val today = periods.dateOf(now)
 
@@ -91,7 +99,11 @@ fun ReportsScreen() {
     val (from, to) = if (period == ReportPeriod.Custom) customFrom to customTo else period.dates(periods, today)
     val range = remember(from, to) { periods.dates(from, to.plus(1, DateTimeUnit.DAY)) }
     val entries by remember(range) { vm.observe(range) }.collectAsStateWithLifecycle(emptyList())
-    val report = remember(entries, from, to, now) { ReportBuilder.build(entries, from, to, periods, now) }
+    val clientName = catalog.client(clientId)?.name
+    val report = remember(entries, from, to, now, catalog, clientId) {
+        val forClient = if (clientId == null) entries else entries.filter { it.work.clientId == clientId }
+        ReportBuilder.build(forClient, from, to, periods, now, catalog, clientName)
+    }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Reports & invoices", style = MaterialTheme.typography.headlineSmall) }
@@ -110,6 +122,16 @@ fun ReportsScreen() {
             }
         }
         item {
+            PickerField(
+                label = "Client",
+                options = catalog.activeClients.map { PickerOption(it.id, it.name) },
+                selectedLabel = clientName,
+                onSelect = { clientId = it },
+                noneLabel = "All clients",
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        item {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("${Fmt.date(from)} – ${Fmt.date(to)}", style = MaterialTheme.typography.titleMedium)
@@ -118,6 +140,9 @@ fun ReportsScreen() {
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
+                    report.totalAmountCents?.let {
+                        Text(formatMoney(it, settings.currency), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    }
                     Text(
                         "${plural(report.daysWorked, "day")} worked · ${plural(report.rows.size, "entry", "entries")}",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -128,8 +153,9 @@ fun ReportsScreen() {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = { ReportExporter.sharePdf(context, report, container::showMessage) },
+                    onClick = { ReportExporter.sharePdf(context, report, settings.currency, container::showMessage) },
                     enabled = report.rows.isNotEmpty(),
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
@@ -137,8 +163,9 @@ fun ReportsScreen() {
                     Text("Export PDF")
                 }
                 OutlinedButton(
-                    onClick = { ReportExporter.shareCsv(context, report, container::showMessage) },
+                    onClick = { ReportExporter.shareCsv(context, report, settings.currency, container::showMessage) },
                     enabled = report.rows.isNotEmpty(),
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Filled.Description, contentDescription = null)

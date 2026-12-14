@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.timewatch.app.AppContainer
 import com.timewatch.shared.model.TimeEntry
+import com.timewatch.shared.model.WorkSelection
 import com.timewatch.shared.time.Periods
 import com.timewatch.shared.time.TimeRange
 import kotlinx.coroutines.flow.Flow
@@ -16,16 +17,17 @@ class EntriesViewModel(private val container: AppContainer) : ViewModel() {
     private val accountId = container.accountId
 
     val periods: Periods get() = container.periods
+    val settings get() = container.settings.settings
 
     fun observe(range: TimeRange): Flow<List<TimeEntry>> = repo.observeRange(accountId, range)
 
-    fun save(existingId: String?, start: Instant, end: Instant?, note: String, onSaved: () -> Unit) {
+    fun save(existingId: String?, start: Instant, end: Instant?, note: String, work: WorkSelection, onSaved: () -> Unit) {
         viewModelScope.launch {
             val ok = container.runAction {
                 if (existingId == null) {
-                    repo.addEntry(accountId, start, end ?: error("End time required"), note)
+                    repo.addEntry(accountId, start, end ?: error("End time required"), note, work)
                 } else {
-                    repo.updateEntry(existingId, start, end, note)
+                    repo.updateEntry(existingId, start, end, note, work)
                 }
             }
             if (ok) onSaved()

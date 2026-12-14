@@ -1,0 +1,97 @@
+package com.timewatch.app.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.timewatch.app.ui.CatalogViewModel
+import com.timewatch.shared.model.Catalog
+import com.timewatch.shared.model.WorkSelection
+import com.timewatch.shared.money.RateInput
+import com.timewatch.shared.money.formatMoney
+
+/** Client / Project / Task / Rate pickers in a 2×2 grid. Each can add a new item by typing. */
+@Composable
+fun WorkSelectors(
+    catalog: Catalog,
+    work: WorkSelection,
+    currency: String,
+    catalogVm: CatalogViewModel,
+    onChange: (WorkSelection) -> Unit,
+    modifier: Modifier = Modifier,
+    twoColumns: Boolean = true,
+) {
+    val clientName = { id: String? -> catalog.client(id)?.name }
+    Pairs(modifier, twoColumns, {
+            PickerField(
+                label = "Client",
+                options = catalog.activeClients.map { PickerOption(it.id, it.name) },
+                selectedLabel = catalog.client(work.clientId)?.name,
+                onSelect = { onChange(work.withClient(it, catalog)) },
+                onAdd = { name -> catalogVm.addClient(name) { id -> onChange(work.withClient(id, catalog)) } },
+                modifier = it,
+            )
+        }, {
+            PickerField(
+                label = "Project (optional)",
+                options = catalog.projectsFor(work.clientId).map { p ->
+                    val owner = if (work.clientId == null) clientName(p.clientId) else null
+                    PickerOption(p.id, if (owner != null) "${p.name} · $owner" else p.name)
+                },
+                selectedLabel = catalog.project(work.projectId)?.name,
+                onSelect = { onChange(work.withProject(it, catalog)) },
+                onAdd = { name ->
+                    catalogVm.addProject(name, work.clientId) { id -> onChange(work.copy(projectId = id)) }
+                },
+                modifier = it,
+            )
+        }, {
+            PickerField(
+                label = "Task (optional)",
+                options = catalog.activeTasks.map { PickerOption(it.id, it.name) },
+                selectedLabel = catalog.task(work.taskId)?.name,
+                onSelect = { onChange(work.withTask(it)) },
+                onAdd = { name -> catalogVm.addTask(name) { id -> onChange(work.withTask(id)) } },
+                modifier = it,
+            )
+        }, {
+            PickerField(
+                label = "Rate",
+                options = catalog.activeRates.map { PickerOption(it.id, it.label(currency)) },
+                selectedLabel = catalog.rate(work.rateId)?.label(currency),
+                onSelect = { onChange(work.withRate(it)) },
+                onAdd = { text ->
+                    RateInput.parse(text)?.let { input ->
+                        catalogVm.addRate(input) { id -> onChange(work.withRate(id)) }
+                    }
+                },
+                addLabel = { text ->
+                    RateInput.parse(text)?.let { input ->
+                        val amount = "${formatMoney(input.hourlyCents, currency)}/h"
+                        "Add rate " + if (input.name.isBlank()) amount else "${input.name} · $amount"
+                    }
+                },
+                addHint = "Type a name and amount, e.g. Overtime 85",
+                modifier = it,
+            )
+        })
+}
+
+/** Lays out four fields as a 2×2 grid, or one per row. */
+@Composable
+private fun Pairs(modifier: Modifier, twoColumns: Boolean, vararg fields: @Composable (Modifier) -> Unit) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (twoColumns) {
+            fields.toList().chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { it(Modifier.weight(1f)) }
+                }
+            }
+        } else {
+            fields.forEach { it(Modifier.fillMaxWidth()) }
+        }
+    }
+}

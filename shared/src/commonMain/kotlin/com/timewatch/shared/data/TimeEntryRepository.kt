@@ -7,6 +7,7 @@ import com.timewatch.shared.db.Time_pause
 import com.timewatch.shared.db.TimewatchDatabase
 import com.timewatch.shared.model.Pause
 import com.timewatch.shared.model.TimeEntry
+import com.timewatch.shared.model.WorkSelection
 import com.timewatch.shared.time.TimeRange
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -49,7 +50,11 @@ class TimeEntryRepository(
     }
 
     /** Punch in now, or at an earlier [at] time ("Started at"). */
-    suspend fun punchIn(accountId: String, at: Instant? = null): String = withContext(ioContext) {
+    suspend fun punchIn(
+        accountId: String,
+        at: Instant? = null,
+        work: WorkSelection = WorkSelection.NONE,
+    ): String = withContext(ioContext) {
         val now = clock.now()
         val start = at ?: now
         if (start > now) throw TimeTrackingException("The start time can't be in the future.")
@@ -59,7 +64,7 @@ class TimeEntryRepository(
             }
             requireNoConflict(accountId, start, end = null, excludeId = "")
             val id = newId()
-            entries.insert(id, accountId, start.ms, null, "", now.ms, now.ms)
+            entries.insert(id, accountId, start.ms, null, "", now.ms, now.ms, work.clientId, work.projectId, work.taskId, work.rateId, rateCents(work.rateId))
             id
         }
     }
@@ -107,20 +112,20 @@ class TimeEntryRepository(
     }
 
     /** Add a completed entry after the fact. */
-    suspend fun addEntry(accountId: String, start: Instant, end: Instant, note: String): String =
+    suspend fun addEntry(accountId: String, start: Instant, end: Instant, note: String, work: WorkSelection = WorkSelection.NONE): String =
         withContext(ioContext) {
             val now = clock.now()
             validateTimes(start, end, now)
             db.transactionWithResult {
                 requireNoConflict(accountId, start, end, excludeId = "")
                 val id = newId()
-                entries.insert(id, accountId, start.ms, end.ms, note.trim(), now.ms, now.ms)
+                entries.insert(id, accountId, start.ms, end.ms, note.trim(), now.ms, now.ms, work.clientId, work.projectId, work.taskId, work.rateId, rateCents(work.rateId))
                 id
             }
         }
 
     /** Change times or note. [end] may only be null for the entry that is currently running. */
-    suspend fun updateEntry(id: String, start: Instant, end: Instant?, note: String) =
+    suspend fun updateEntry(id: String, start: Instant, end: Instant?, note: String, work: WorkSelection) =
         withContext(ioContext) {
             val now = clock.now()
             db.transaction {
@@ -132,9 +137,21 @@ class TimeEntryRepository(
                 if (end != null) validateTimes(start, end, now)
                 else if (start > now) throw TimeTrackingException("The start time can't be in the future.")
                 requireNoConflict(existing.account_id, start, end, excludeId = id)
-                entries.updateTimes(start.ms, end?.ms, note.trim(), now.ms, id)
+                // Keep the recorded rate amount unless a different rate was chosen.
+                val cents = if (work.rateId == existing.rate_id) existing.hourly_rate_cents else rateCents(work.rateId)
+                entries.updateDetails(start.ms, end?.ms, note.trim(), work.clientId, work.projectId, work.taskId, work.rateId, cents, now.ms, id)
             }
         }
+
+    /** Change client/project/task/rate of the running entry (selectors on the Home screen). No-op when not punched in. */
+    suspend fun updateRunningWork(accountId: String, work: WorkSelection) = withContext(ioContext) {
+        val now = clock.now()
+        db.transaction {
+            val running = entries.selectRunning(accountId).executeAsOneOrNull() ?: return@transaction
+            val cents = if (work.rateId == running.rate_id) running.hourly_rate_cents else rateCents(work.rateId)
+            entries.updateWork(work.clientId, work.projectId, work.taskId, work.rateId, cents, now.ms, running.id)
+        }
+    }
 
     /** Soft delete: the row stays as a tombstone so the deletion can sync to other devices. */
     suspend fun deleteEntry(id: String) = withContext(ioContext) {
@@ -163,6 +180,9 @@ class TimeEntryRepository(
         )
     }
 
+    private fun rateCents(rateId: String?): Long? =
+        rateId?.let { db.rateQueries.selectById(it).executeAsOneOrNull()?.hourly_cents }
+
     private fun pausesOf(entryId: String): List<Pause> =
         pauses.selectForEntry(entryId).executeAsList().map { it.toModel() }
 }
@@ -176,6 +196,8 @@ private fun Time_entry.toModel(pauses: List<Pause>) = TimeEntry(
     end = end_at?.let(Instant::fromEpochMilliseconds),
     note = note,
     pauses = pauses,
+    work = WorkSelection(client_id, project_id, task_id, rate_id),
+    hourlyRateCents = hourly_rate_cents,
 )
 
 private fun Time_pause.toModel() = Pause(

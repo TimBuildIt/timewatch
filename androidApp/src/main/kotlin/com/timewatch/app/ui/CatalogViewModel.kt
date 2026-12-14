@@ -1,0 +1,59 @@
+package com.timewatch.app.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.timewatch.app.AppContainer
+import com.timewatch.shared.model.Catalog
+import com.timewatch.shared.money.RateInput
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** Clients, projects, tasks and rates: read them and add/edit/delete them. */
+class CatalogViewModel(private val container: AppContainer) : ViewModel() {
+    private val repo = container.catalog
+    private val accountId = container.accountId
+
+    val catalog: StateFlow<Catalog> = repo.observe(accountId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Catalog())
+
+    fun addClient(name: String, defaultRateId: String? = null, onAdded: (String) -> Unit = {}) =
+        run({ repo.addClient(accountId, name, defaultRateId) }, onAdded)
+
+    fun updateClient(id: String, name: String, defaultRateId: String?, onDone: () -> Unit = {}) =
+        run({ repo.updateClient(accountId, id, name, defaultRateId) }, { onDone() })
+
+    fun deleteClient(id: String) = run({ repo.deleteClient(id) }, {})
+
+    fun addProject(name: String, clientId: String?, defaultRateId: String? = null, onAdded: (String) -> Unit = {}) =
+        run({ repo.addProject(accountId, name, clientId, defaultRateId) }, onAdded)
+
+    fun updateProject(id: String, name: String, clientId: String?, defaultRateId: String?, onDone: () -> Unit = {}) =
+        run({ repo.updateProject(accountId, id, name, clientId, defaultRateId) }, { onDone() })
+
+    fun deleteProject(id: String) = run({ repo.deleteProject(id) }, {})
+
+    fun addTask(name: String, onAdded: (String) -> Unit = {}) = run({ repo.addTask(accountId, name) }, onAdded)
+
+    fun updateTask(id: String, name: String, onDone: () -> Unit = {}) =
+        run({ repo.updateTask(accountId, id, name) }, { onDone() })
+
+    fun deleteTask(id: String) = run({ repo.deleteTask(id) }, {})
+
+    fun addRate(input: RateInput, onAdded: (String) -> Unit = {}) =
+        run({ repo.addRate(accountId, input.name, input.hourlyCents) }, onAdded)
+
+    fun updateRate(id: String, input: RateInput, onDone: () -> Unit = {}) =
+        run({ repo.updateRate(id, input.name, input.hourlyCents) }, { onDone() })
+
+    fun deleteRate(id: String) = run({ repo.deleteRate(id) }, {})
+
+    private fun <T> run(action: suspend () -> T, onSuccess: (T) -> Unit) {
+        viewModelScope.launch {
+            var result: Result<T>? = null
+            container.runAction { result = Result.success(action()) }
+            result?.getOrNull()?.let(onSuccess)
+        }
+    }
+}

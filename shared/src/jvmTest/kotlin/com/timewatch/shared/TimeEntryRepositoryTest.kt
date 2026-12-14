@@ -5,6 +5,7 @@ import com.timewatch.shared.data.AccountRepository
 import com.timewatch.shared.data.TimeEntryRepository
 import com.timewatch.shared.data.TimeTrackingException
 import com.timewatch.shared.data.createTimewatchDatabase
+import com.timewatch.shared.model.WorkSelection
 import com.timewatch.shared.time.TimeRange
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -85,8 +86,8 @@ class TimeEntryRepositoryTest {
     @Test
     fun updateRejectsEndBeforeStart() = runTest {
         val id = repo.addEntry(account, clock.now - 2.hours, clock.now - 1.hours, "")
-        assertFailsWith<TimeTrackingException> { repo.updateEntry(id, clock.now - 1.hours, clock.now - 2.hours, "") }
-        repo.updateEntry(id, clock.now - 3.hours, clock.now - 1.hours, "fixed")
+        assertFailsWith<TimeTrackingException> { repo.updateEntry(id, clock.now - 1.hours, clock.now - 2.hours, "", WorkSelection.NONE) }
+        repo.updateEntry(id, clock.now - 3.hours, clock.now - 1.hours, "fixed", WorkSelection.NONE)
         val e = repo.observeRange(account, everything).first().single()
         assertEquals(2.hours, e.worked(clock.now))
         assertEquals("fixed", e.note)

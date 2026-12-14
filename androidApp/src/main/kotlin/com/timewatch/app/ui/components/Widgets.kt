@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -94,10 +93,7 @@ fun BarChart(bars: List<Bar>, modifier: Modifier = Modifier, chartHeight: Int = 
                         Modifier
                             .fillMaxWidth()
                             .fillMaxHeight(fraction.coerceIn(0.01f, 0.85f))
-                            .background(
-                                if (bar.value > Duration.ZERO) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp),
-                            )
+                            .background(if (bar.value > Duration.ZERO) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                     )
                 }
             }

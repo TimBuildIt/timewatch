@@ -1,0 +1,23 @@
+-- A kind of work (e.g. "Framing", "Travel"), usable across projects.
+CREATE TABLE task (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES server_account(id),
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+selectAll:
+SELECT * FROM task WHERE account_id = ?;
+
+insert:
+INSERT INTO task (id, account_id, name, created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, ?, ?, NULL, 1);
+
+update:
+UPDATE task SET name = :name, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
+
+softDelete:
+UPDATE task SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1 WHERE id = :id;

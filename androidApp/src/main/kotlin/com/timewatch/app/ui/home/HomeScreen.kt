@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.timewatch.app.ui.CatalogViewModel
 import com.timewatch.app.ui.EntriesViewModel
 import com.timewatch.app.ui.Fmt
 import com.timewatch.app.ui.appViewModel
@@ -46,6 +47,7 @@ import com.timewatch.app.ui.components.EntryEditor
 import com.timewatch.app.ui.components.EntryRow
 import com.timewatch.app.ui.components.StatTile
 import com.timewatch.app.ui.components.TimePickerDialogFor
+import com.timewatch.app.ui.components.WorkSelectors
 import com.timewatch.shared.time.formatHm
 import com.timewatch.shared.time.formatHms
 import kotlinx.datetime.Clock
@@ -58,7 +60,10 @@ private enum class PickFor { StartedAt, StoppedAt }
 fun HomeScreen() {
     val vm = appViewModel { HomeViewModel(it) }
     val entriesVm = appViewModel { EntriesViewModel(it) }
+    val catalogVm = appViewModel { CatalogViewModel(it) }
     val state by vm.state.collectAsStateWithLifecycle()
+    val catalog by catalogVm.catalog.collectAsStateWithLifecycle()
+    val settings by entriesVm.settings.collectAsStateWithLifecycle()
     var pickFor by remember { mutableStateOf<PickFor?>(null) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
 
@@ -67,6 +72,7 @@ fun HomeScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { TimerCard(state) }
+        item { WorkSelectors(catalog, state.work, settings.currency, catalogVm, onChange = vm::setWork) }
         item {
             Controls(
                 state = state,
@@ -97,7 +103,7 @@ fun HomeScreen() {
             }
         }
         items(state.todayEntries, key = { it.entry.id }) { item ->
-            EntryRow(item, state.timeZone, onClick = { editing = EditTarget.Existing(item.entry) })
+            EntryRow(item, state.timeZone, catalog, settings.currency, onClick = { editing = EditTarget.Existing(item.entry) })
         }
     }
 
@@ -110,7 +116,7 @@ fun HomeScreen() {
             onDismiss = { pickFor = null },
         )
     }
-    editing?.let { EntryEditor(it, entriesVm, state.timeZone, onClose = { editing = null }) }
+    editing?.let { EntryEditor(it, entriesVm, catalogVm, catalog, settings.currency, state.timeZone, onClose = { editing = null }) }
 }
 
 @Composable
@@ -177,27 +183,38 @@ private fun Controls(
                 Button(
                     onClick = onPunchIn,
                     enabled = state.loaded,
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1f).height(56.dp),
                 ) { ButtonContent(Icons.Filled.PlayArrow, "Punch in") }
                 OutlinedButton(
                     onClick = onStartedAt,
                     enabled = state.loaded,
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1f).height(56.dp),
                 ) { ButtonContent(Icons.Filled.Schedule, "Started at…") }
             } else {
                 Button(
                     onClick = onPunchOut,
+                    shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.weight(1f).height(56.dp),
                 ) { ButtonContent(Icons.Filled.Stop, "Punch out") }
                 OutlinedButton(
                     onClick = onStoppedAt,
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1f).height(56.dp),
                 ) { ButtonContent(Icons.Filled.Schedule, "Stopped at…") }
             }
         }
         if (running != null) {
-            FilledTonalButton(onClick = onTogglePause, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            Button(
+                onClick = onTogglePause,
+                shape = MaterialTheme.shapes.small,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (running.isPaused) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+                ),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) {
                 if (running.isPaused) ButtonContent(Icons.Filled.PlayArrow, "Resume work")
                 else ButtonContent(Icons.Filled.Pause, "Pause")
             }

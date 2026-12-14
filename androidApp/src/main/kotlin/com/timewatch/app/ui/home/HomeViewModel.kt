@@ -8,9 +8,11 @@ import com.timewatch.app.ui.runAction
 import com.timewatch.app.ui.tickerFlow
 import com.timewatch.shared.data.TimeTrackingException
 import com.timewatch.shared.model.TimeEntry
+import com.timewatch.shared.model.WorkSelection
 import com.timewatch.shared.model.totalWorked
 import com.timewatch.shared.time.TimeRange
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -40,12 +42,15 @@ data class HomeUiState(
     val week: Duration = Duration.ZERO,
     val year: Duration = Duration.ZERO,
     val todayEntries: List<EntryItem> = emptyList(),
+    /** Client/project/task/rate shown in the selectors: the running entry's, or what the next punch-in will use. */
+    val work: WorkSelection = WorkSelection.NONE,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
     private val repo = container.timeEntries
     private val accountId = container.accountId
+    private val savedWork = MutableStateFlow(container.settings.loadWork(accountId))
 
     // Ticks once a second only while the Home screen is visible, so nothing runs in the background.
     private val now = tickerFlow().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
@@ -61,11 +66,11 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             repo.observeRange(accountId, range).map { date to it }
         }
 
-    val state: StateFlow<HomeUiState> = combine(now, entries) { now, (date, list) ->
-        buildState(now, date, list)
+    val state: StateFlow<HomeUiState> = combine(now, entries, savedWork) { now, (date, list), saved ->
+        buildState(now, date, list, saved)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
-    private fun buildState(now: Instant, date: LocalDate, list: List<TimeEntry>): HomeUiState {
+    private fun buildState(now: Instant, date: LocalDate, list: List<TimeEntry>, saved: WorkSelection): HomeUiState {
         val periods = container.periods
         val todayRange = periods.day(date)
         val running = list.firstOrNull { it.isRunning }
@@ -82,13 +87,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             todayEntries = list
                 .filter { it.span(now).intersect(todayRange) != null }
                 .map { EntryItem.of(it, now) },
+            work = running?.work ?: saved,
         )
     }
 
-    fun punchIn() = act { repo.punchIn(accountId) }
+    fun punchIn() = act { repo.punchIn(accountId, work = savedWork.value) }
 
     /** "Started at": punch in at an earlier time today. */
-    fun punchInAt(time: LocalTime) = act { repo.punchIn(accountId, todayAt(time)) }
+    fun punchInAt(time: LocalTime) = act { repo.punchIn(accountId, todayAt(time), savedWork.value) }
+
+    /** Change the selectors. Applies to the running entry, and is remembered for the next punch-in. */
+    fun setWork(work: WorkSelection) {
+        savedWork.value = work
+        container.settings.saveWork(accountId, work)
+        act { repo.updateRunningWork(accountId, work) }
+    }
 
     fun punchOut() = act { repo.punchOut(accountId) }
 

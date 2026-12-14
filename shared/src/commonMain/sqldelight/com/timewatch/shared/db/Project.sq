@@ -1,0 +1,31 @@
+-- A project, normally for one client. client_id may be NULL for internal work.
+CREATE TABLE project (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES server_account(id),
+    client_id TEXT REFERENCES client(id),
+    name TEXT NOT NULL,
+    default_rate_id TEXT REFERENCES rate(id),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+selectAll:
+SELECT * FROM project WHERE account_id = ?;
+
+insert:
+INSERT INTO project (id, account_id, client_id, name, default_rate_id, created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1);
+
+update:
+UPDATE project
+SET client_id = :clientId, name = :name, default_rate_id = :defaultRateId, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
+
+softDelete:
+UPDATE project SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1 WHERE id = :id;
+
+softDeleteForClient:
+UPDATE project SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1
+WHERE client_id = :clientId AND deleted_at IS NULL;

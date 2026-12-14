@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -19,9 +21,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.timewatch.app.ui.CatalogViewModel
 import com.timewatch.app.ui.EntriesViewModel
 import com.timewatch.app.ui.Fmt
+import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.TimeEntry
+import com.timewatch.shared.model.WorkSelection
 import kotlinx.datetime.Clock
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -37,7 +42,16 @@ sealed interface EditTarget {
 
 /** Add/edit/delete dialog wired to [EntriesViewModel]. Closes itself only when the save succeeded. */
 @Composable
-fun EntryEditor(target: EditTarget, vm: EntriesViewModel, timeZone: TimeZone, onClose: () -> Unit) {
+fun EntryEditor(
+    target: EditTarget,
+    vm: EntriesViewModel,
+    catalogVm: CatalogViewModel,
+    catalog: Catalog,
+    currency: String,
+    timeZone: TimeZone,
+    onClose: () -> Unit,
+    newWork: WorkSelection = WorkSelection.NONE,
+) {
     val existing = (target as? EditTarget.Existing)?.entry
     val initialStart: LocalDateTime
     val initialEnd: LocalDateTime?
@@ -54,13 +68,17 @@ fun EntryEditor(target: EditTarget, vm: EntriesViewModel, timeZone: TimeZone, on
     var start by remember { mutableStateOf(initialStart) }
     var end by remember { mutableStateOf(initialEnd) }
     var note by remember { mutableStateOf(existing?.note ?: "") }
+    var work by remember { mutableStateOf(existing?.work ?: newWork) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(if (existing == null) "Add entry" else "Edit entry") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 DateTimeRow("Start", start) { start = it }
                 val currentEnd = end
                 if (currentEnd != null) {
@@ -68,6 +86,7 @@ fun EntryEditor(target: EditTarget, vm: EntriesViewModel, timeZone: TimeZone, on
                 } else {
                     Text("End: still running", style = MaterialTheme.typography.bodyMedium)
                 }
+                WorkSelectors(catalog, work, currency, catalogVm, onChange = { work = it }, twoColumns = false)
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -78,7 +97,7 @@ fun EntryEditor(target: EditTarget, vm: EntriesViewModel, timeZone: TimeZone, on
         },
         confirmButton = {
             TextButton(onClick = {
-                vm.save(existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, onSaved = onClose)
+                vm.save(existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, onSaved = onClose)
             }) { Text("Save") }
         },
         dismissButton = {
@@ -115,8 +134,8 @@ private fun DateTimeRow(label: String, value: LocalDateTime, onChange: (LocalDat
     var pickTime by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, modifier = Modifier.width(40.dp))
-        OutlinedButton(onClick = { pickDate = true }) { Text(Fmt.dayShort(value.date)) }
-        OutlinedButton(onClick = { pickTime = true }) { Text(Fmt.time(value.time)) }
+        OutlinedButton(onClick = { pickDate = true }, shape = MaterialTheme.shapes.small) { Text(Fmt.dayShort(value.date)) }
+        OutlinedButton(onClick = { pickTime = true }, shape = MaterialTheme.shapes.small) { Text(Fmt.time(value.time)) }
     }
     if (pickDate) {
         DatePickerDialogFor(value.date, onPick = { onChange(LocalDateTime(it, value.time)) }, onDismiss = { pickDate = false })

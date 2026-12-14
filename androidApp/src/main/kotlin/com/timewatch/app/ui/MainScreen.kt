@@ -1,20 +1,30 @@
 package com.timewatch.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,21 +33,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.timewatch.app.ui.calendar.CalendarScreen
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.timewatch.app.ui.home.HomeScreen
+import com.timewatch.app.ui.projects.ProjectsScreen
 import com.timewatch.app.ui.records.RecordsScreen
 import com.timewatch.app.ui.reports.ReportsScreen
+import com.timewatch.app.ui.settings.SettingsScreen
 import com.timewatch.app.ui.stats.StatsScreen
 import kotlinx.coroutines.flow.Flow
 
 enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Filled.Home),
     Records("Records", Icons.AutoMirrored.Filled.List),
-    Calendar("Calendar", Icons.Filled.CalendarMonth),
+    Projects("Projects", Icons.Filled.Folder),
     Statistics("Statistics", Icons.Filled.BarChart),
     Invoices("Invoices", Icons.Filled.Receipt),
+    Settings("Settings", Icons.Filled.Settings),
 }
 
 @Composable
@@ -49,26 +66,58 @@ fun MainScreen(messages: Flow<String>) {
     }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            NavigationBar {
-                Tab.entries.forEach {
-                    NavigationBarItem(
-                        selected = tab == it,
-                        onClick = { tab = it },
-                        icon = { Icon(it.icon, contentDescription = null) },
-                        label = { Text(it.label, maxLines = 1) },
-                    )
-                }
-            }
-        },
+        bottomBar = { BottomBar(tab) { tab = it } },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (tab) {
                 Tab.Home -> HomeScreen()
                 Tab.Records -> RecordsScreen()
-                Tab.Calendar -> CalendarScreen()
+                Tab.Projects -> ProjectsScreen()
                 Tab.Statistics -> StatsScreen()
                 Tab.Invoices -> ReportsScreen()
+                Tab.Settings -> SettingsScreen()
+            }
+        }
+    }
+}
+
+/** Bottom navigation with a square selection indicator (Material's NavigationBar forces a pill). */
+@Composable
+private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(color = colors.surfaceContainer) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(68.dp)) {
+            Tab.entries.forEach { tab ->
+                val isSelected = tab == selected
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .clickable(role = Role.Tab) { onSelect(tab) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(width = 48.dp, height = 30.dp)
+                            .background(if (isSelected) colors.primary else colors.surfaceContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            tab.icon,
+                            contentDescription = null,
+                            tint = if (isSelected) colors.onPrimary else colors.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        tab.label,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isSelected) colors.onSurface else colors.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
         }
     }

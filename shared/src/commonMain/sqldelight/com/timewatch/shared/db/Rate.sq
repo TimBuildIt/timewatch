@@ -1,0 +1,29 @@
+-- An hourly billing rate, e.g. "Standard" at 7500 cents/hour. Amounts are integer cents.
+CREATE TABLE rate (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES server_account(id),
+    name TEXT NOT NULL,
+    hourly_cents INTEGER NOT NULL CHECK (hourly_cents >= 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+-- Includes deleted rows so old entries can still show their names.
+selectAll:
+SELECT * FROM rate WHERE account_id = ?;
+
+selectById:
+SELECT * FROM rate WHERE id = ?;
+
+insert:
+INSERT INTO rate (id, account_id, name, hourly_cents, created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, ?, ?, ?, NULL, 1);
+
+update:
+UPDATE rate SET name = :name, hourly_cents = :hourlyCents, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
+
+softDelete:
+UPDATE rate SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1 WHERE id = :id;
