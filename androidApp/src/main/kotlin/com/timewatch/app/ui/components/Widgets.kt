@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -84,8 +85,9 @@ fun BarChart(bars: List<Bar>, modifier: Modifier = Modifier, chartHeight: Int = 
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
                     if (bar.value > Duration.ZERO) {
                         Text(
-                            bar.value.formatHm(),
+                            if (bar.value.inWholeHours >= 100) "${bar.value.inWholeHours}h" else bar.value.formatHm(),
                             fontSize = 9.sp,
+                            lineHeight = 10.sp,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             modifier = Modifier.fillMaxWidth(),
@@ -95,13 +97,14 @@ fun BarChart(bars: List<Bar>, modifier: Modifier = Modifier, chartHeight: Int = 
                             Text(
                                 it,
                                 fontSize = 8.sp,
-                                lineHeight = 9.sp,
+                                lineHeight = 10.sp,
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
                                 modifier = Modifier.fillMaxWidth(),
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
+                        Spacer(Modifier.height(2.dp))
                     }
                     if (bar.parts.isEmpty() || bar.value == Duration.ZERO) {
                         Box(

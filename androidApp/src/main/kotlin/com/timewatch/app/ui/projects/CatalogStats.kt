@@ -119,8 +119,8 @@ private val ALL_TIME = TimeRange(Instant.parse("1970-01-01T00:00:00Z"), Instant.
 @Composable
 fun rememberCatalogStats(vm: EntriesViewModel, catalog: Catalog): CatalogStats {
     val container = (LocalContext.current.applicationContext as TimewatchApp).container
-    val entries by remember { vm.observe(ALL_TIME) }.collectAsStateWithLifecycle(emptyList())
-    val invoices by remember { container.invoices.observe(container.accountId) }.collectAsStateWithLifecycle(emptyList())
+    val entries by remember { vm.observeWorking(ALL_TIME) }.collectAsStateWithLifecycle(emptyList())
+    val invoices by remember { container.workingInvoices() }.collectAsStateWithLifecycle(emptyList())
     val now by rememberNow()
     return remember(entries, invoices, catalog, now) {
         val sheet = vm.timesheet(entries, now, catalog)

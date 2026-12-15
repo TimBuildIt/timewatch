@@ -9,13 +9,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -93,7 +102,11 @@ fun PickerField(
     val choices: List<String?> = (if (noneLabel != null) listOf<String?>(null) else emptyList()) + options.map { it.id }
     val index = choices.indexOf(selectedId).coerceAtLeast(0)
 
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { if (it) expanded = true else close() }, modifier = modifier) {
+    // A plain menu in a focusable popup, so the search box can bring up the keyboard when tapped.
+    val density = LocalDensity.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var anchorWidth by remember { mutableIntStateOf(0) }
+    Box(modifier) {
         OutlinedTextField(
             value = selectedLabel.orEmpty(),
             onValueChange = {},
@@ -102,17 +115,27 @@ fun PickerField(
             placeholder = noneLabel?.let { { Text(it, maxLines = 1) } },
             singleLine = true,
             trailingIcon = { ExpandArrow(expanded) },
-            modifier = Modifier
-                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                .fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().onSizeChanged { anchorWidth = it.width },
+        )
+        // Taps and swipes go to this layer over the field, so the field itself never takes the keyboard.
+        Box(
+            Modifier
+                .matchParentSize()
+                .padding(top = 8.dp)
                 .then(
                     if (choices.size < 2) Modifier
                     else Modifier.swipeAdjust(index, 48.dp, { i, n -> (i + n).coerceIn(0, choices.lastIndex) }) { i ->
                         if (i != choices.indexOf(selectedId)) onSelect(choices[i])
                     },
-                ),
+                )
+                .clickable(interactionSource = null, indication = null) { expanded = true },
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = ::close) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = ::close,
+            properties = PopupProperties(focusable = true),
+            modifier = Modifier.width(with(density) { anchorWidth.toDp() }.coerceAtLeast(200.dp)).heightIn(max = 420.dp),
+        ) {
             // Search box (only takes the keyboard when tapped), with + to create a new item.
             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
@@ -123,7 +146,7 @@ fun PickerField(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused) keyboard?.show() },
                 )
                 if (onAdd != null) {
                     FilledIconButton(

@@ -25,6 +25,7 @@ import com.timewatch.shared.model.formatMiles
 import com.timewatch.shared.report.CsvExporter
 import com.timewatch.shared.report.ExportOptions
 import com.timewatch.shared.report.InvoiceColumn
+import com.timewatch.shared.report.LogoPosition
 import com.timewatch.shared.report.TimeReport
 import com.timewatch.shared.time.formatDecimalHours
 import com.timewatch.shared.time.formatHm
@@ -231,37 +232,60 @@ private object TimesheetPdf {
             y = MARGIN
             if (pageNo == 1) {
                 val h = options.header
-                // Logo top right, at most 60 pt tall and 140 wide.
-                var logoBottom = MARGIN
-                h.logoPath?.let(android.graphics.BitmapFactory::decodeFile)?.let { bmp ->
+                val right = PAGE_W - MARGIN
+                val name = Paint(bold).apply { textSize = 12f }
+                // Your details, right-aligned at the top right.
+                val detailLines = buildList {
+                    if (h.businessName.isNotBlank()) add(h.businessName to name)
+                    listOf(h.business.address, h.business.phone, h.business.email).filter { it.isNotBlank() }
+                        .flatMap { it.lines() }.filter { it.isNotBlank() }.forEach { add(it to text) }
+                }
+                val maxText = 220f
+                val textW = detailLines.maxOfOrNull { (l, p) -> minOf(p.measureText(l), maxText) } ?: 0f
+                val textH = detailLines.sumOf { (_, p) -> if (p === name) 15.0 else 12.0 }.toFloat()
+                val logo = h.logoPath?.let(android.graphics.BitmapFactory::decodeFile)
+                val logoSize = logo?.let { bmp ->
                     val scale = minOf(60f / bmp.height, 140f / bmp.width)
-                    val w = bmp.width * scale
-                    val dst = android.graphics.RectF(PAGE_W - MARGIN - w, MARGIN, PAGE_W - MARGIN, MARGIN + bmp.height * scale)
-                    page.canvas.drawBitmap(bmp, null, dst, Paint().apply { isFilterBitmap = true })
-                    logoBottom = dst.bottom
+                    android.graphics.PointF(bmp.width * scale, bmp.height * scale)
                 }
-                val textWidth = PAGE_W - 2 * MARGIN - 150f
-                var top = MARGIN
-                if (h.businessName.isNotBlank()) {
-                    top += 14f
-                    page.canvas.drawText(fit(h.businessName, textWidth, bold.apply { textSize = 12f }), MARGIN, top, bold)
-                    bold.textSize = 9f
+                val gap = 10f
+                var textRight = right
+                var textTop = MARGIN
+                var logoRect: android.graphics.RectF? = null
+                if (logo != null && logoSize != null) {
+                    val (lw, lh) = logoSize.x to logoSize.y
+                    logoRect = when {
+                        detailLines.isEmpty() -> android.graphics.RectF(right - lw, MARGIN, right, MARGIN + lh)
+                        h.logoPosition == LogoPosition.Above -> android.graphics.RectF(right - lw, MARGIN, right, MARGIN + lh).also { textTop = it.bottom + 6f }
+                        h.logoPosition == LogoPosition.Right -> android.graphics.RectF(right - lw, MARGIN, right, MARGIN + lh).also { textRight = it.left - gap }
+                        else -> android.graphics.RectF(right - textW - gap - lw, MARGIN, right - textW - gap, MARGIN + lh)
+                    }
+                    page.canvas.drawBitmap(logo, null, logoRect, Paint().apply { isFilterBitmap = true })
                 }
-                top = lines(listOf(h.business.address, h.business.phone, h.business.email), MARGIN, top, text, textWidth)
-                y = maxOf(top, logoBottom) + 26f
-                page.canvas.drawText(report.invoiceNumber?.let { "Invoice $it" } ?: "Timesheet", MARGIN, y, title)
-                y += 6f
+                var ty = textTop
+                detailLines.forEach { (l, p) ->
+                    ty += if (p === name) 15f else 12f
+                    val v = fit(l, maxText, p)
+                    page.canvas.drawText(v, textRight - p.measureText(v), ty, p)
+                }
+                val rightBottom = maxOf(if (detailLines.isEmpty()) MARGIN else textTop + textH, logoRect?.bottom ?: MARGIN)
+
+                // Invoice number, bill-to and dates on the left.
+                val leftWidth = (logoRect?.left?.let { minOf(it, textRight - textW) } ?: (textRight - textW)) - MARGIN - gap
+                var ly = MARGIN + 18f
+                page.canvas.drawText(report.invoiceNumber?.let { "Invoice $it" } ?: "Timesheet", MARGIN, ly, title)
+                ly += 8f
                 report.clientName?.let {
-                    y += 16f
-                    page.canvas.drawText("Bill to: $it", MARGIN, y, bold)
-                    y = lines(listOf(h.billTo.address, h.billTo.phone, h.billTo.email), MARGIN, y, text, textWidth)
+                    ly += 14f
+                    page.canvas.drawText(fit("Bill to: $it", leftWidth, bold), MARGIN, ly, bold)
+                    ly = lines(listOf(h.billTo.address, h.billTo.phone, h.billTo.email), MARGIN, ly, text, leftWidth)
                 }
-                y += 16f
-                page.canvas.drawText("${Fmt.date(report.from)} – ${Fmt.date(report.to)}", MARGIN, y, text)
-                y += 12f
+                ly += 14f
+                page.canvas.drawText("${Fmt.date(report.from)} – ${Fmt.date(report.to)}", MARGIN, ly, text)
+                ly += 12f
                 val generated = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-                page.canvas.drawText("Date ${Fmt.date(generated.date)}", MARGIN, y, text)
-                y += 8f
+                page.canvas.drawText("Date ${Fmt.date(generated.date)}", MARGIN, ly, text)
+                y = maxOf(ly, rightBottom) + 10f
             }
             header()
         }
@@ -312,9 +336,10 @@ private object TimesheetPdf {
         val extras = options.extras
         if (extras.items.isNotEmpty() || extras.taxCents > 0) {
             val right = PAGE_W - MARGIN
+            // Same size and spacing as the time entries: Item · Price · Qty · Amount.
             val amountX = right
-            val unitX = right - 80f
-            val qtyX = right - 160f
+            val qtyX = if (options.showAmounts) right - 70f else right
+            val unitX = right - 110f
             fun rightText(value: String, x: Float, paint: Paint = text) = page.canvas.drawText(value, x - paint.measureText(value), y, paint)
             fun room(rows: Int) {
                 if (y + ROW_H * rows > PAGE_H - MARGIN) {
@@ -324,18 +349,16 @@ private object TimesheetPdf {
             }
             room(4)
             y += ROW_H * 1.5f
-            page.canvas.drawText("Items", MARGIN, y, bold)
+            page.canvas.drawText("Item", MARGIN, y, bold)
+            if (options.showAmounts) rightText("Price", unitX, bold)
             rightText("Qty", qtyX, bold)
-            if (options.showAmounts) {
-                rightText("Unit price", unitX, bold)
-                rightText("Amount", amountX, bold)
-            }
+            if (options.showAmounts) rightText("Amount", amountX, bold)
             page.canvas.drawLine(MARGIN, y + 4, right, y + 4, line)
             y += 4
             extras.items.forEach { i ->
                 room(2)
                 y += ROW_H
-                page.canvas.drawText(fit(i.description + if (i.taxable) " *" else "", qtyX - MARGIN - 40f, text), MARGIN, y, text)
+                page.canvas.drawText(fit(i.description + if (i.taxable) " *" else "", (if (options.showAmounts) unitX - 60f else qtyX - 40f) - MARGIN, text), MARGIN, y, text)
                 rightText(com.timewatch.shared.model.formatThousandths(i.quantityThousandths), qtyX)
                 if (options.showAmounts) {
                     rightText(formatMoney(i.markedUpUnitCents, currency), unitX)
@@ -344,7 +367,7 @@ private object TimesheetPdf {
             }
             if (options.showAmounts) {
                 y += 6
-                page.canvas.drawLine(qtyX - 60f, y, right, y, line)
+                page.canvas.drawLine(unitX - 60f, y, right, y, line)
                 fun total(label: String, cents: Long, paint: Paint = text) { room(1); y += ROW_H; rightText(label, unitX, paint); rightText(formatMoney(cents, currency), amountX, paint) }
                 total("Time", report.totalAmountCents ?: 0)
                 total("Items", extras.itemsCents)

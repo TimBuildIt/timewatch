@@ -72,7 +72,7 @@ fun HomeScreen() {
     val entriesVm = appViewModel { EntriesViewModel(it) }
     val catalogVm = appViewModel { CatalogViewModel(it) }
     val state by vm.state.collectAsStateWithLifecycle()
-    val catalog by catalogVm.catalog.collectAsStateWithLifecycle()
+    val catalog by catalogVm.active.collectAsStateWithLifecycle()
     val settings by entriesVm.settings.collectAsStateWithLifecycle()
     var pickFor by remember { mutableStateOf<PickFor?>(null) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
@@ -100,8 +100,9 @@ fun HomeScreen() {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item { com.timewatch.app.ui.components.ActiveCompanyChip(timerRunning = state.running != null) }
         item { TimerCard(state) }
-        item { WorkSelectors(catalog, state.work, settings.currency, catalogVm, onChange = vm::setWork) }
+        item { WorkSelectors(catalog, state.work, settings.currency, catalogVm, onChange = vm::setWork, accountId = container.accountId) }
         item {
             Controls(
                 state = state,
@@ -177,7 +178,7 @@ fun HomeScreen() {
             onDismiss = { confirmDeleteOf = null },
         )
     }
-    editing?.let { EntryEditor(it, entriesVm, catalogVm, catalog, settings.currency, state.timeZone, onClose = { editing = null }) }
+    editing?.let { EntryEditor(it, entriesVm, catalogVm, catalog, settings.currency, state.timeZone, onClose = { editing = null }, newAccountId = container.accountId) }
 }
 
 @Composable

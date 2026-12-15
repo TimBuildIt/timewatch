@@ -23,6 +23,12 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TimePickerState
+import androidx.compose.material3.TimePickerSelectionMode
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -68,7 +74,10 @@ fun TimePickerDialogFor(title: String, initial: LocalTime, onPick: (LocalTime) -
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Box(Modifier.swipeTimeHeader(state)) { TimePicker(state = state) }
+            // The dial only reads the time when it is created, so it is rebuilt after each swipe step on the numbers
+            // (not after drags on the dial itself, which would cut them off).
+            var swipes by remember { mutableIntStateOf(0) }
+            Box(Modifier.swipeTimeHeader(state) { swipes++ }) { key(swipes) { TimePicker(state = state) } }
         },
         confirmButton = {
             TextButton(onClick = {
@@ -139,7 +148,7 @@ fun DateRangeDialog(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Modifier.swipeTimeHeader(state: TimePickerState): Modifier {
+private fun Modifier.swipeTimeHeader(state: TimePickerState, onStep: () -> Unit): Modifier {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     return pointerInput(state) {
@@ -172,6 +181,8 @@ private fun Modifier.swipeTimeHeader(state: TimePickerState): Modifier {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         if (onHours) state.hour = Math.floorMod(startHour + steps, 24)
                         else state.minute = Math.floorMod(startMinute + steps, 60)
+                        state.selection = if (onHours) TimePickerSelectionMode.Hour else TimePickerSelectionMode.Minute
+                        onStep()
                     }
                 }
             }

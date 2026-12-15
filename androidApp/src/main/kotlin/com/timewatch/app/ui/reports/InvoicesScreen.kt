@@ -91,12 +91,17 @@ fun InvoicesScreen() {
     val catalogVm = appViewModel { CatalogViewModel(it) }
     val catalog by catalogVm.catalog.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val invoices by remember { container.invoices.observe(container.accountId) }.collectAsStateWithLifecycle(null)
+    val invoices by remember { container.scopedInvoices() }.collectAsStateWithLifecycle(null)
     var open by rememberSaveable { mutableStateOf<String?>(null) }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-            item { Text("Invoices", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(16.dp)) }
+            item {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Invoices", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                    com.timewatch.app.ui.components.CompanyFilterChip()
+                }
+            }
             val list = invoices
             if (list != null && list.isEmpty()) {
                 item {

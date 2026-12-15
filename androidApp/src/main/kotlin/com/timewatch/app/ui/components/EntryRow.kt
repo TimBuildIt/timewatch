@@ -19,6 +19,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -62,8 +72,12 @@ fun EntryRow(
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     selected: Boolean = false,
+    /** Instead of [onClick]: gets whether the tap was on the right half of the row. */
+    onClickSide: ((rightHalf: Boolean) -> Unit)? = null,
 ) {
     val entry = item.entry
+    var downX by remember { mutableFloatStateOf(0f) }
+    var rowWidth by remember { mutableIntStateOf(1) }
     val startDate = entry.start.toLocalDateTime(timeZone).date
     val endText = entry.end?.let { end ->
         val endDate = end.toLocalDateTime(timeZone).date
@@ -84,7 +98,14 @@ fun EntryRow(
             .height(IntrinsicSize.Min)
             .then(if (selected) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)) else Modifier)
             .then(
-                if (onClick != null || onLongClick != null) Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick)
+                if (onClick != null || onLongClick != null || onClickSide != null) Modifier
+                    .onSizeChanged { rowWidth = it.width }
+                    // Notes where a touch starts (without taking it) so a tap knows which half it hit.
+                    .pointerInput(Unit) { awaitEachGesture { downX = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position.x } }
+                    .combinedClickable(
+                        onClick = { if (onClickSide != null) onClickSide(downX > rowWidth / 2f) else onClick?.invoke() },
+                        onLongClick = onLongClick,
+                    )
                 else Modifier,
             ),
     ) {

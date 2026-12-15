@@ -36,8 +36,8 @@ class MainActivity : ComponentActivity() {
         val container = (application as TimewatchApp).container
         lifecycleScope.launch {
             container.runAction {
-                val running = container.timeEntries.running(container.accountId) ?: return@runAction
-                container.timeEntries.punchOut(container.accountId)
+                val running = container.runningEntry() ?: return@runAction
+                container.timeEntries.punchOut(running.accountId)
                 container.editRequests.value = running.id
             }
         }

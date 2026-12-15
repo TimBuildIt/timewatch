@@ -62,6 +62,7 @@ import com.timewatch.app.ui.LocalDateSaver
 import com.timewatch.app.ui.appViewModel
 import com.timewatch.app.ui.components.DateRangeDialog
 import com.timewatch.app.ui.components.EditTarget
+import com.timewatch.app.ui.components.swipePages
 import com.timewatch.app.ui.components.EntryEditor
 import com.timewatch.app.ui.components.EntryRow
 import com.timewatch.app.ui.components.FilterMenuChip
@@ -117,8 +118,11 @@ fun RecordsScreen() {
     var bulkEditing by remember { mutableStateOf(false) }
     var confirmBulkDelete by remember { mutableStateOf(false) }
     val selecting = selectedIds.isNotEmpty()
+    /** The last entry tapped while selecting: the other end of a range. */
+    var rangeAnchor by remember { mutableStateOf<String?>(null) }
     fun toggleSelected(id: String) {
         selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+        rangeAnchor = id
     }
     BackHandler(enabled = selecting) { selectedIds = emptyList() }
 
@@ -248,6 +252,12 @@ fun RecordsScreen() {
             onEdit = { bulkEditing = true },
             onDelete = { confirmBulkDelete = true },
         )
+        Text(
+            "Tap the left side of an entry to pick it, the right side to pick everything from the last one you tapped.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
@@ -275,6 +285,7 @@ fun RecordsScreen() {
                 }
             }
             item {
+                Box(Modifier.swipePages(onPrevious = { shift(false) }, onNext = { shift(true) })) {
                 when (mode) {
                     CalendarMode.Week -> WeekCalendar(visibleFrom, days)
                     CalendarMode.Month -> MonthCalendar(visibleFrom, days)
@@ -282,6 +293,7 @@ fun RecordsScreen() {
                         anchor = month
                         mode = CalendarMode.Month
                     }
+                }
                 }
             }
             item {
@@ -337,6 +349,7 @@ fun RecordsScreen() {
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    com.timewatch.app.ui.components.CompanyFilterChip()
                     MultiFilterChip("Client", catalog.activeClients.map { PickerOption(it.id, it.name) }, clientFilter) { picked ->
                         clientFilter = picked
                         val validProjects = catalog.activeProjects.filter { picked.isEmpty() || it.clientId in picked }.map { it.id }
@@ -397,7 +410,23 @@ fun RecordsScreen() {
                         catalog,
                         settings.currency,
                         showDate = sort == SortOrder.Longest || sort == SortOrder.ByClient,
-                        onClick = { if (selecting) toggleSelected(entry.id) else editing = EditTarget.Existing(entry) },
+                        // While selecting: the left half toggles this entry; the right half selects (or, on a
+                        // selected entry, unselects) every entry from the last one tapped down to this one.
+                        onClickSide = { right ->
+                            if (!selecting) editing = EditTarget.Existing(entry)
+                            else if (!right) toggleSelected(entry.id)
+                            else {
+                                val order = sections.flatMap { it.entries }.filter { it.end != null }.map { it.id }.distinct()
+                                val a = order.indexOf(rangeAnchor)
+                                val b = order.indexOf(entry.id)
+                                if (a < 0 || b < 0) toggleSelected(entry.id)
+                                else {
+                                    val range = order.subList(minOf(a, b), maxOf(a, b) + 1).toSet()
+                                    selectedIds = if (entry.id in selectedIds) selectedIds.filterNot { it in range } else (selectedIds + range).distinct()
+                                    rangeAnchor = entry.id
+                                }
+                            }
+                        },
                         onLongClick = { toggleSelected(entry.id) },
                         selected = entry.id in selectedIds,
                     )
@@ -417,7 +446,10 @@ fun RecordsScreen() {
 
     if (bulkEditing) {
         val chosen = entries.filter { it.id in selectedIds }
-        BulkEditDialog(chosen, catalog, settings.currency, onApply = { edit, status ->
+        val catalogs by catalogVm.catalogs.collectAsStateWithLifecycle()
+        // Client, project and rate can only change when every chosen entry is from one company.
+        val oneCompany = chosen.map { it.accountId }.distinct().singleOrNull()?.let(catalogs::get)
+        BulkEditDialog(chosen, oneCompany, settings.currency, onApply = { edit, status ->
             bulkEditing = false
             guard("Change entries") { ids ->
                 if (!edit.isEmpty) vm.bulkEdit(ids, edit) {}

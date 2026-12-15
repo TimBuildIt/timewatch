@@ -13,23 +13,40 @@ import com.timewatch.shared.pay.Timesheet
 import com.timewatch.shared.model.WorkSelection
 import com.timewatch.shared.time.Periods
 import com.timewatch.shared.time.TimeRange
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Instant
 
 /** Read entries for any range and edit them. Used by Records, Calendar, Statistics and Invoices. */
 class EntriesViewModel(private val container: AppContainer) : ViewModel() {
     private val repo = container.timeEntries
-    private val accountId = container.accountId
 
     val periods: Periods get() = container.periods
     val settings get() = container.settings.settings
 
-    fun observe(range: TimeRange): Flow<List<TimeEntry>> = repo.observeRange(accountId, range)
+    /** Entries of the companies shown together (the company filter, or every shown company). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observe(range: TimeRange): Flow<List<TimeEntry>> = container.scopeIds.flatMapLatest { ids -> observeAccounts(ids, range) }
+
+    /** Entries of the working company only (one company's invoice). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeWorking(range: TimeRange): Flow<List<TimeEntry>> = container.workingAccountId.flatMapLatest { observeAccounts(listOf(it), range) }
+
+    private fun observeAccounts(ids: List<String>, range: TimeRange): Flow<List<TimeEntry>> =
+        if (ids.size == 1) repo.observeRange(ids.first(), range)
+        else combine(ids.map { repo.observeRange(it, range) }) { lists -> lists.flatMap { it }.sortedBy { it.start } }
+
+    /** The company new entries go to on screens other than Home. */
+    val workingAccountId: String get() = container.workingAccountId.value
 
     fun timesheet(entries: List<TimeEntry>, now: Instant, catalog: Catalog) = Timesheet(entries, periods, now, catalog::rate)
 
     fun save(
+        /** The entry's company (for a new entry, where it goes). */
+        accountId: String,
         existingId: String?,
         start: Instant,
         end: Instant?,

@@ -100,8 +100,10 @@ private const val KEEP = "\u0000keep"
  * all selected entries agree, or "(mixed)" — and is only changed when the user picks something.
  */
 @Composable
-fun BulkEditDialog(selected: List<TimeEntry>, catalog: Catalog, currency: String, onApply: (BulkEdit, BillingStatus?) -> Unit, onDismiss: () -> Unit) {
+fun BulkEditDialog(selected: List<TimeEntry>, companyCatalog: Catalog?, currency: String, onApply: (BulkEdit, BillingStatus?) -> Unit, onDismiss: () -> Unit) {
     var edit by remember { mutableStateOf(BulkEdit()) }
+    // Null when the entries are from different companies: then only the status can change.
+    val catalog = companyCatalog ?: Catalog()
     var status by remember { mutableStateOf<BillingStatus?>(null) }
     fun <T> shared(values: List<T>): T? = values.distinct().singleOrNull()
     fun <T> current(change: Change<T>, values: List<T>): Pair<Boolean, T?> =
@@ -122,6 +124,13 @@ fun BulkEditDialog(selected: List<TimeEntry>, catalog: Catalog, currency: String
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (companyCatalog == null) {
+                    Text(
+                        "These entries are from more than one company, so only the status can be changed together.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                } else {
                 Field("Client", catalog.activeClients.map { PickerOption(it.id, it.name) }, clientKnown, clientId, catalog.client(clientId)?.name) {
                     edit = edit.copy(clientId = Change.Set(it))
                 }
@@ -143,6 +152,7 @@ fun BulkEditDialog(selected: List<TimeEntry>, catalog: Catalog, currency: String
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                }
                 val sharedStatus = selected.map { it.billingStatus }.distinct().singleOrNull()
                 PickerField(
                     label = "Status",

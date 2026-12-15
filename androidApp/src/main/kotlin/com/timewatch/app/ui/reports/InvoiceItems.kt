@@ -1,6 +1,18 @@
 package com.timewatch.app.ui.reports
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -160,44 +172,74 @@ fun InvoiceItemsCard(
     }
 }
 
-/** One item's fields: description, then quantity, unit price, markup, taxable and the amount. */
+/** One item in two short lines, like an entry: description and amount, then price, quantity, markup and tax. */
 @Composable
 private fun ItemEditor(d: ItemDraft, currency: String, onChange: (ItemDraft) -> Unit) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedTextField(
-            d.description, { onChange(d.copy(description = it)) },
-            placeholder = { Text("Description") }, singleLine = true, isError = d.description.isBlank() && (d.price.isNotBlank()),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Num(d.qty, "Qty", d.q == null, Modifier.weight(0.8f)) { onChange(d.copy(qty = it)) }
-            Num(d.price, "Price", d.price.isNotBlank() && d.p == null, Modifier.weight(1.1f)) { onChange(d.copy(price = it)) }
-            Num(d.markup, "Markup %", d.m == null, Modifier.weight(1f)) { onChange(d.copy(markup = it)) }
-            Row(
-                Modifier.toggleable(d.taxable, role = Role.Checkbox, onValueChange = { onChange(d.copy(taxable = it)) }),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(checked = d.taxable, onCheckedChange = null)
-                Text("Tax", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Dense(
+                d.description, "Description", error = d.description.isBlank() && d.price.isNotBlank(), modifier = Modifier.weight(1f),
+                alignEnd = false, keyboardType = KeyboardType.Text,
+            ) { onChange(d.copy(description = it)) }
+            Text(
+                d.toItem()?.let { formatMoney(it.amountCents, currency) } ?: "—",
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(min = 64.dp),
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Dense(d.price, "Price", d.price.isNotBlank() && d.p == null, Modifier.weight(1.1f), prefix = currency) { onChange(d.copy(price = it)) }
+            Dense(d.qty, "Qty", d.q == null, Modifier.weight(0.8f), prefix = "×") { onChange(d.copy(qty = it)) }
+            Dense(d.markup, "Markup", d.m == null, Modifier.weight(0.9f), prefix = "+", suffix = "%") { onChange(d.copy(markup = it)) }
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                Row(
+                    Modifier.height(36.dp).toggleable(d.taxable, role = Role.Checkbox, onValueChange = { onChange(d.copy(taxable = it)) }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = d.taxable, onCheckedChange = null, modifier = Modifier.size(28.dp))
+                    Text("Tax", style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
-        Text(
-            d.toItem()?.let { formatMoney(it.amountCents, currency) } ?: "—",
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.align(Alignment.End),
-        )
     }
 }
 
+/** A small boxed text field (36 dp) with an optional prefix/suffix; [placeholder] shows while empty. */
 @Composable
-private fun Num(value: String, label: String, error: Boolean, modifier: Modifier, onChange: (String) -> Unit) {
-    OutlinedTextField(
+private fun Dense(
+    value: String,
+    placeholder: String,
+    error: Boolean,
+    modifier: Modifier,
+    prefix: String? = null,
+    suffix: String? = null,
+    alignEnd: Boolean = true,
+    keyboardType: KeyboardType = KeyboardType.Decimal,
+    onChange: (String) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val align = if (alignEnd) TextAlign.End else TextAlign.Start
+    BasicTextField(
         value, onChange,
-        label = { Text(label, maxLines = 1) },
         singleLine = true,
-        isError = error,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        modifier = modifier,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface, textAlign = align),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            capitalization = if (keyboardType == KeyboardType.Text) KeyboardCapitalization.Sentences else KeyboardCapitalization.None,
+        ),
+        cursorBrush = SolidColor(colors.primary),
+        modifier = modifier.height(36.dp).border(1.dp, if (error) colors.error else colors.outline, RectangleShape),
+        decorationBox = { inner ->
+            Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (prefix != null && value.isNotEmpty()) Text(prefix, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Box(Modifier.weight(1f), contentAlignment = if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart) {
+                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    inner()
+                }
+                if (suffix != null && value.isNotEmpty()) Text(suffix, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+        },
     )
 }
 

@@ -63,6 +63,15 @@ data class AppSettings(
     val businessName: String = "",
     val business: ContactInfo = ContactInfo(),
     val hasLogo: Boolean = false,
+    val printLogo: Boolean = true,
+    val logoPosition: com.timewatch.shared.report.LogoPosition = com.timewatch.shared.report.LogoPosition.Left,
+    // Companies
+    /** The company the timer and new entries go to (null until first chosen: the first company). */
+    val activeAccountId: String? = null,
+    /** Companies left out of every screen. */
+    val hiddenAccounts: Set<String> = emptySet(),
+    /** Company shown on Records, Statistics, Clients and Invoices; null = all shown companies. */
+    val companyFilter: String? = null,
 ) {
     val shownInvoiceColumns: List<InvoiceColumn> get() = invoiceColumns.filter { it.second }.map { it.first }
 }
@@ -113,6 +122,11 @@ class SettingsStore(context: Context) {
             .putString("businessPhone", next.business.phone)
             .putString("businessEmail", next.business.email)
             .putBoolean("hasLogo", next.hasLogo)
+            .putBoolean("printLogo", next.printLogo)
+            .putString("logoPosition", next.logoPosition.name)
+            .putString("activeAccountId", next.activeAccountId)
+            .putStringSet("hiddenAccounts", next.hiddenAccounts)
+            .putString("companyFilter", next.companyFilter)
             .apply()
         _settings.value = next
     }
@@ -139,6 +153,11 @@ class SettingsStore(context: Context) {
                 prefs.getString("businessEmail", null).orEmpty(),
             ),
             hasLogo = prefs.getBoolean("hasLogo", false),
+            printLogo = prefs.getBoolean("printLogo", true),
+            logoPosition = enumOr(prefs.getString("logoPosition", null), com.timewatch.shared.report.LogoPosition.Left),
+            activeAccountId = prefs.getString("activeAccountId", null),
+            hiddenAccounts = prefs.getStringSet("hiddenAccounts", null)?.toSet().orEmpty(),
+            companyFilter = prefs.getString("companyFilter", null),
         )
     }
 

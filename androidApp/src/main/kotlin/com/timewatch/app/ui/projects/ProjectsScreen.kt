@@ -97,7 +97,7 @@ private const val SHARED_TASKS = "shared-tasks"
 fun ProjectsScreen() {
     val vm = appViewModel { CatalogViewModel(it) }
     val settingsVm = appViewModel { EntriesViewModel(it) }
-    val catalog by vm.catalog.collectAsStateWithLifecycle()
+    val catalog by vm.working.collectAsStateWithLifecycle()
     val settings by settingsVm.settings.collectAsStateWithLifecycle()
     val currency = settings.currency
     var tab by rememberSaveable { mutableStateOf(CatalogTab.Clients) }
@@ -105,6 +105,7 @@ fun ProjectsScreen() {
     val stats = rememberCatalogStats(settingsVm, catalog)
 
     Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 16.dp)) { com.timewatch.app.ui.components.CompanyFilterChip(allowAll = false) }
         PrimaryTabRow(selectedTabIndex = tab.ordinal) {
             CatalogTab.entries.forEach { t ->
                 Tab(selected = t == tab, onClick = { tab = t }, text = { Text(t.label) })

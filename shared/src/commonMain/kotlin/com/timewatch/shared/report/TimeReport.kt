@@ -85,10 +85,14 @@ enum class InvoiceColumn(val label: String) {
 }
 
 /** Who the invoice is from (with an optional logo file) and who it is billed to. */
+/** Where the logo goes next to your business details (which sit at the top right of the page). */
+enum class LogoPosition(val label: String) { Left("Left of my details"), Right("Right of my details"), Above("Above my details") }
+
 data class InvoiceHeader(
     val businessName: String = "",
     val business: com.timewatch.shared.model.ContactInfo = com.timewatch.shared.model.ContactInfo(),
     val logoPath: String? = null,
+    val logoPosition: LogoPosition = LogoPosition.Left,
     val billTo: com.timewatch.shared.model.ContactInfo = com.timewatch.shared.model.ContactInfo(),
 )
 

@@ -175,3 +175,13 @@ Invoice settings live in app settings, not the database, because they belong to 
 - An entry that ends on a later day shows its end time as `02:00 (17)`, with the day of the month, in lists and on invoices.
 
 Other changes in 0.7.0, with no schema change: line items are edited in place (swipe right to copy, left to delete); half-typed items are kept in the screen until they are complete and only complete items go on the invoice. The notification uses a custom layout with icon buttons for Pause/Resume, Stop and Stop & edit. Stop & edit opens `MainActivity` with `ACTION_STOP_EDIT`, which stops the timer and opens the entry editor. Pickers start with a search box and a + button instead of an "Add new" entry. Statistics has All and Custom periods.
+
+## 19. Companies (app 0.8.0, no schema change)
+
+A company is a `server_account` row. Every client, project, task, rate, entry and invoice already carried its `account_id`, so companies needed no new tables. They are not separate database files: one file keeps backups, restores and the existing migrations simple, and the account id already keeps the data apart (the future sync sends each account's rows only to that account's server).
+
+- **Active company** (chosen on Home, stored in settings): where the timer and new entries on Home go. Switching is refused while a timer runs, so there is never more than one running entry. The notification and its buttons still look across every company.
+- **Shown companies:** a company can be hidden (a device setting) and then appears nowhere. At least one stays visible.
+- **Company filter** (Records, Statistics, Invoices, Clients, New invoice): one shared setting. "All companies" combines the shown companies on the screens that only read (Records, Statistics, the invoice list). Their catalogs are merged with `mergeCatalogs` only for looking things up by id, which is safe because ids are UUIDs. Overtime is counted per rate, and rates belong to one company, so combining entries doesn't change overtime.
+- **Working company** (the filter, or the active company when the filter is All): screens that change one company's data use it (Clients, New invoice, new entries on Records). An existing entry is always edited with its own company's clients, projects and rates. Bulk edits of client, project or rate need all the chosen entries to be from one company.
+- **Removing a company** marks the account deleted (a tombstone). Its rows stay in the file and in backups. The last company, or one with a running timer, can't be removed.

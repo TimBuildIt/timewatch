@@ -107,7 +107,8 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as TimewatchApp).container
     val catalogVm = appViewModel { CatalogViewModel(it) }
-    val catalog by catalogVm.catalog.collectAsStateWithLifecycle()
+    val catalog by catalogVm.working.collectAsStateWithLifecycle()
+    val accountId by container.workingAccountId.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val periods = remember(settings) { vm.periods }
     val now by rememberNow()
@@ -122,7 +123,13 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     // New invoices are normally for work not invoiced yet.
     var status by rememberSaveable { mutableStateOf(BillingStatus.Unbilled.name) }
     var number by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(Unit) { if (number.isEmpty()) number = container.invoices.suggestNumber(container.accountId) }
+    // Each company numbers its own invoices; switching company clears choices that belong to the other one.
+    var numberFor by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(accountId) {
+        if (numberFor != null && numberFor != accountId) { clientId = null; projectId = null; taskId = null; number = "" }
+        if (number.isEmpty()) number = container.invoices.suggestNumber(accountId)
+        numberFor = accountId
+    }
     var confirmCreate by remember { mutableStateOf(false) }
     var dontAskAgain by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -138,7 +145,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     val range = remember(period, customFrom, customTo, periods) {
         if (period == ReportPeriod.Custom) periods.dates(periods.weekStart(customFrom), customTo.plus(1, DateTimeUnit.DAY)) else ALL_TIME
     }
-    val entries by remember(range) { vm.observe(range) }.collectAsStateWithLifecycle(emptyList())
+    val entries by remember(range) { vm.observeWorking(range) }.collectAsStateWithLifecycle(emptyList())
     val clientName = catalog.client(clientId)?.name
     val matches = { e: com.timewatch.shared.model.TimeEntry ->
         (clientId == null || e.work.clientId == clientId) &&
@@ -163,7 +170,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
         scope.launch {
             val ok = container.runAction {
                 container.invoices.create(
-                    container.accountId, clientId, number, today, from, to, invoiceIds,
+                    accountId, clientId, number, today, from, to, invoiceIds,
                     report.total, report.totalAmountCents, showAmounts, showNotes, extras,
                 )
             }
@@ -182,6 +189,8 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                 IconButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, contentDescription = "Invoice settings") }
             }
         }
+        // An invoice is for one company; shown only when there is more than one.
+        item { com.timewatch.app.ui.components.CompanyFilterChip(allowAll = false) }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ReportPeriod.entries) { p ->

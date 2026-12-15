@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,8 +74,15 @@ fun EntryEditor(
     timeZone: TimeZone,
     onClose: () -> Unit,
     newWork: WorkSelection = WorkSelection.NONE,
+    /** Company a new entry goes to; null = the working company. */
+    newAccountId: String? = null,
 ) {
     val existing = (target as? EditTarget.Existing)?.entry
+    // An entry only ever uses its own company's clients, projects and rates.
+    val accountId = remember { existing?.accountId ?: newAccountId ?: vm.workingAccountId }
+    val catalogs by catalogVm.catalogs.collectAsStateWithLifecycle()
+    @Suppress("NAME_SHADOWING")
+    val catalog = catalogs[accountId] ?: catalog
     val initialStart: LocalDateTime
     val initialEnd: LocalDateTime?
     if (existing != null) {
@@ -104,7 +112,7 @@ fun EntryEditor(
     LaunchedEffect(existing?.invoiceId) { invoiceNumber = existing?.invoiceId?.let { vm.invoice(it)?.number } }
     val locked = existing != null && existing.billingStatus != BillingStatus.Unbilled
     fun save(allowOverlap: Boolean) = vm.save(
-        existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, breakMinutes,
+        accountId, existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, breakMinutes,
         Mileage(mileageTenths ?: 0, mileageRateId), allowOverlap, onOverlap = { overlapWith = it }, onSaved = onClose,
     )
 
@@ -158,7 +166,7 @@ fun EntryEditor(
                         selectedId = mileageRateId,
                         onSelect = { mileageRateId = it },
                         noneLabel = "No rate",
-                        onAdd = { text -> MileageInput.parse(text)?.let { input -> catalogVm.addMileageRate(input) { id -> mileageRateId = id } } },
+                        onAdd = { text -> MileageInput.parse(text)?.let { input -> catalogVm.addMileageRate(input, account = accountId) { id -> mileageRateId = id } } },
                         addLabel = { text -> MileageInput.parse(text)?.let { "Add rate ${it.name.ifBlank { "" }} ${formatMills(it.millsPerMile, currency)}/mi".replace("  ", " ") } },
                         addHint = "Type a name and amount, e.g. IRS 0.725",
                         modifier = Modifier.weight(1.3f),
@@ -168,7 +176,7 @@ fun EntryEditor(
                 if (milesCents != null) {
                     Text("Mileage ${formatMoney(milesCents, currency)} (added to the entry's amount)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                WorkSelectors(catalog, work, currency, catalogVm, onChange = { work = it }, twoColumns = false)
+                WorkSelectors(catalog, work, currency, catalogVm, onChange = { work = it }, twoColumns = false, accountId = accountId)
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },

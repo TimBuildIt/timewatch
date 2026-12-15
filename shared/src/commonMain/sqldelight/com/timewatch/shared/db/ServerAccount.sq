@@ -19,3 +19,9 @@ ORDER BY created_at;
 insert:
 INSERT INTO server_account (id, display_name, server_url, employee_id, created_at, updated_at, deleted_at)
 VALUES (?, ?, ?, ?, ?, ?, NULL);
+
+rename:
+UPDATE server_account SET display_name = ?, updated_at = ? WHERE id = ?;
+
+softDelete:
+UPDATE server_account SET deleted_at = ?, updated_at = ? WHERE id = ?;

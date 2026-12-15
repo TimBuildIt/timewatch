@@ -23,6 +23,8 @@ fun WorkSelectors(
     onChange: (WorkSelection) -> Unit,
     modifier: Modifier = Modifier,
     twoColumns: Boolean = true,
+    /** Company that new clients, projects, tasks and rates go to; null = the working company. */
+    accountId: String? = null,
 ) {
     val clientName = { id: String? -> catalog.client(id)?.name }
     Pairs(modifier, twoColumns, {
@@ -32,7 +34,7 @@ fun WorkSelectors(
                 selectedLabel = catalog.client(work.clientId)?.name,
                 selectedId = work.clientId,
                 onSelect = { onChange(work.withClient(it, catalog)) },
-                onAdd = { name -> catalogVm.addClient(name) { id -> onChange(work.withClient(id, catalog)) } },
+                onAdd = { name -> catalogVm.addClient(name, account = accountId) { id -> onChange(work.withClient(id, catalog)) } },
                 modifier = it,
             )
         }, {
@@ -46,7 +48,7 @@ fun WorkSelectors(
                 selectedId = work.projectId,
                 onSelect = { onChange(work.withProject(it, catalog)) },
                 onAdd = { name ->
-                    catalogVm.addProject(name, work.clientId) { id -> onChange(work.copy(projectId = id)) }
+                    catalogVm.addProject(name, work.clientId, account = accountId) { id -> onChange(work.copy(projectId = id)) }
                 },
                 modifier = it,
             )
@@ -58,7 +60,7 @@ fun WorkSelectors(
                 selectedId = work.taskId,
                 onSelect = { onChange(work.withTask(it, catalog)) },
                 onAdd = { name ->
-                    work.projectId?.let { project -> catalogVm.addTask(name, project) { id -> onChange(work.copy(taskId = id)) } }
+                    work.projectId?.let { project -> catalogVm.addTask(name, project, account = accountId) { id -> onChange(work.copy(taskId = id)) } }
                 },
                 addLabel = { text -> if (work.projectId == null) null else "Add \"$text\"" },
                 addHint = "Pick a project first to add tasks",
@@ -73,7 +75,7 @@ fun WorkSelectors(
                 onSelect = { onChange(work.withRate(it)) },
                 onAdd = { text ->
                     RateInput.parse(text)?.let { input ->
-                        catalogVm.addRate(input) { id -> onChange(work.withRate(id)) }
+                        catalogVm.addRate(input, account = accountId) { id -> onChange(work.withRate(id)) }
                     }
                 },
                 addLabel = { text ->

@@ -167,3 +167,20 @@ data class WorkSelection(
         val NONE = WorkSelection()
     }
 }
+
+/**
+ * Several companies' catalogs side by side, for combined views (names and rates looked up by id).
+ * Ids are UUIDs, so nothing collides. Never add to a merged catalog: each company keeps its own.
+ */
+fun mergeCatalogs(catalogs: Collection<Catalog>): Catalog = when (catalogs.size) {
+    0 -> Catalog()
+    1 -> catalogs.first()
+    else -> Catalog(
+        clients = catalogs.flatMap { it.clients },
+        projects = catalogs.flatMap { it.projects },
+        tasks = catalogs.flatMap { it.tasks },
+        rates = catalogs.flatMap { it.rates },
+        mileageRates = catalogs.flatMap { it.mileageRates },
+        taxRates = catalogs.flatMap { it.taxRates },
+    )
+}

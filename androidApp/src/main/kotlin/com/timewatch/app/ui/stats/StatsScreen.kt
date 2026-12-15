@@ -37,10 +37,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.timewatch.app.ui.CatalogViewModel
 import com.timewatch.app.ui.EntriesViewModel
 import com.timewatch.app.ui.Fmt
+import com.timewatch.app.ui.components.swipePages
 import com.timewatch.app.ui.appViewModel
 import com.timewatch.app.ui.components.Bar
 import com.timewatch.app.ui.components.BarChart
@@ -92,13 +94,29 @@ fun StatsScreen() {
     var customFrom by rememberSaveable(stateSaver = com.timewatch.app.ui.LocalDateSaver) { mutableStateOf(periods.monthStart(today)) }
     var customTo by rememberSaveable(stateSaver = com.timewatch.app.ui.LocalDateSaver) { mutableStateOf(today) }
     var pickRange by remember { mutableStateOf(false) }
+    // Swiping a Week / Month / Year button steps that period back or forward (0 = the current one).
+    var weekOffset by rememberSaveable { mutableStateOf(0) }
+    var monthOffset by rememberSaveable { mutableStateOf(0) }
+    var yearOffset by rememberSaveable { mutableStateOf(0) }
+    val weekFrom = thisWeekStart.plus(weekOffset, DateTimeUnit.WEEK)
+    val monthFrom = periods.monthStart(today).plus(monthOffset, DateTimeUnit.MONTH)
+    val yearFrom = LocalDate(today.year + yearOffset, 1, 1)
+    fun offsetLabel(p: StatPeriod): String? = when (p) {
+        StatPeriod.Week -> if (weekOffset == 0) null else Fmt.monthDay(weekFrom)
+        StatPeriod.Month -> if (monthOffset == 0) null else if (monthFrom.year == today.year) Fmt.monthShort(monthFrom) else Fmt.monthYear(monthFrom)
+        StatPeriod.Year -> if (yearOffset == 0) null else yearFrom.year.toString()
+        else -> null
+    }
     // All loads everything; Custom loads from the start of its first week (weekly overtime) too.
-    val range = remember(today, periods, period, customFrom, customTo) {
+    val range = remember(today, periods, period, customFrom, customTo, weekFrom, monthFrom, yearFrom) {
         when (period) {
             StatPeriod.All -> ALL_TIME
             else -> periods.dates(
-                minOf(loadFrom, if (period == StatPeriod.Custom) periods.weekStart(customFrom) else loadFrom),
-                maxOf(thisWeekStart.plus(1, DateTimeUnit.WEEK), LocalDate(today.year + 1, 1, 1), customTo.plus(1, DateTimeUnit.DAY)),
+                periods.weekStart(minOf(loadFrom, if (period == StatPeriod.Custom) customFrom else loadFrom, weekFrom, monthFrom, yearFrom)),
+                maxOf(
+                    thisWeekStart.plus(1, DateTimeUnit.WEEK), LocalDate(today.year + 1, 1, 1), customTo.plus(1, DateTimeUnit.DAY),
+                    weekFrom.plus(1, DateTimeUnit.WEEK), monthFrom.plus(1, DateTimeUnit.MONTH), yearFrom.plus(1, DateTimeUnit.YEAR),
+                ),
             )
         }
     }
@@ -106,9 +124,9 @@ fun StatsScreen() {
     val sheet = remember(entries, now, catalog, periods) { vm.timesheet(entries, now, catalog) }
 
     val (from, to) = when (period) {
-        StatPeriod.Week -> thisWeekStart to thisWeekStart.plus(1, DateTimeUnit.WEEK)
-        StatPeriod.Month -> periods.monthStart(today).let { it to it.plus(1, DateTimeUnit.MONTH) }
-        StatPeriod.Year -> yearStart to LocalDate(today.year + 1, 1, 1)
+        StatPeriod.Week -> weekFrom to weekFrom.plus(1, DateTimeUnit.WEEK)
+        StatPeriod.Month -> monthFrom to monthFrom.plus(1, DateTimeUnit.MONTH)
+        StatPeriod.Year -> yearFrom to yearFrom.plus(1, DateTimeUnit.YEAR)
         StatPeriod.Custom -> customFrom to customTo.plus(1, DateTimeUnit.DAY)
         StatPeriod.All -> entries.minOfOrNull { periods.dateOf(it.start) }.let { first ->
             (first ?: today) to maxOf(today, entries.maxOfOrNull { periods.dateOf(it.start) } ?: today).plus(1, DateTimeUnit.DAY)
@@ -125,7 +143,11 @@ fun StatsScreen() {
     val workedDays = (generateSequence(from) { it.plus(1, DateTimeUnit.DAY) }.takeWhile { it < to && it <= today })
         .count { sheet.worked(it, it.plus(1, DateTimeUnit.DAY)) > Duration.ZERO }
 
-    val periodLabel = if (period == StatPeriod.Custom) "${Fmt.monthDay(customFrom)} – ${Fmt.monthDay(customTo)}" else period.label.lowercase()
+    val periodLabel = when {
+        period == StatPeriod.Custom -> "${Fmt.monthDay(customFrom)} – ${Fmt.monthDay(customTo)}"
+        period == StatPeriod.Week && weekOffset != 0 -> "week of ${Fmt.monthDay(weekFrom)}"
+        else -> offsetLabel(period) ?: period.label.lowercase()
+    }
 
     // Per client, largest share of hours first.
     val byClient = remember(sheet, from, to, catalog) {
@@ -168,7 +190,10 @@ fun StatsScreen() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Statistics", style = MaterialTheme.typography.headlineSmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Statistics", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            com.timewatch.app.ui.components.CompanyFilterChip()
+        }
         // Hours and money of the four usual periods, as one compact table.
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -190,12 +215,33 @@ fun StatsScreen() {
 
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             StatPeriod.entries.forEachIndexed { i, p ->
+                fun step(n: Int) {
+                    period = p
+                    when (p) {
+                        StatPeriod.Week -> weekOffset += n
+                        StatPeriod.Month -> monthOffset += n
+                        StatPeriod.Year -> yearOffset += n
+                        else -> Unit
+                    }
+                }
+                val swipeable = p == StatPeriod.Week || p == StatPeriod.Month || p == StatPeriod.Year
                 SegmentedButton(
                     selected = p == period,
-                    onClick = { period = p; if (p == StatPeriod.Custom) pickRange = true },
+                    onClick = {
+                        // Tapping the chosen button again goes back to the current week, month or year.
+                        if (p == period) step(-when (p) { StatPeriod.Week -> weekOffset; StatPeriod.Month -> monthOffset; StatPeriod.Year -> yearOffset; else -> 0 })
+                        period = p
+                        if (p == StatPeriod.Custom) pickRange = true
+                    },
                     shape = SegmentedButtonDefaults.itemShape(i, StatPeriod.entries.size, MaterialTheme.shapes.small),
                     icon = {},
-                ) { Text(p.short, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                    modifier = if (swipeable) Modifier.swipePages(onPrevious = { step(-1) }, onNext = { step(1) }) else Modifier,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(p.short, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        offsetLabel(p)?.let { Text(it, maxLines = 1, fontSize = 10.sp, lineHeight = 11.sp, color = MaterialTheme.colorScheme.tertiary) }
+                    }
+                }
             }
         }
         Card(Modifier.fillMaxWidth()) {

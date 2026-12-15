@@ -43,13 +43,13 @@ class TimerNotifier(private val context: Context, private val container: AppCont
         createChannel()
         scope.launch {
             combine(
-                container.timeEntries.observeRunning(container.accountId),
-                container.catalog.observe(container.accountId),
+                container.runningAnywhere,
+                container.catalogs,
                 container.settings.settings.map { it.timerNotification }.distinctUntilChanged(),
             ) { running, catalog, enabled -> Triple(running, catalog, enabled) }
                 .collect { (running, catalog, enabled) ->
                     if (running == null || !enabled) manager.cancel(NOTIFICATION_ID)
-                    else show(running, catalog)
+                    else show(running, catalog[running.accountId] ?: com.timewatch.shared.model.Catalog())
                 }
         }
     }
@@ -147,12 +147,12 @@ class TimerActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val repo = container.timeEntries
-                val running = repo.running(container.accountId)
+                val running = container.runningEntry()
                 when {
                     running == null -> Unit
-                    intent.action == TimerNotifier.ACTION_STOP -> repo.punchOut(container.accountId)
+                    intent.action == TimerNotifier.ACTION_STOP -> repo.punchOut(running.accountId)
                     intent.action == TimerNotifier.ACTION_PAUSE ->
-                        if (running.isPaused) repo.endPause(container.accountId) else repo.startPause(container.accountId)
+                        if (running.isPaused) repo.endPause(running.accountId) else repo.startPause(running.accountId)
                 }
             } catch (e: Exception) {
                 Log.e("Timewatch", "Timer action failed", e)

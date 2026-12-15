@@ -89,7 +89,7 @@ private enum class Category(val title: String, val summary: String, val icon: Im
     Timer("Timer & entries", "Stopping the timer, swipe actions", Icons.Filled.Timer),
     Invoices("Invoices", "Your business, logo, columns and their order", Icons.Filled.Receipt),
     Notifications("Notifications", "Running-timer notification", Icons.Filled.Notifications),
-    Backup("Backup & restore", "Export, import, Time Tracker import, wipe", Icons.Filled.Backup),
+    Backup("Backup & restore", "Companies, export, import, Time Tracker import, wipe", Icons.Filled.Backup),
     About("About", "App version", Icons.Filled.Info),
 }
 
@@ -222,6 +222,9 @@ private fun BackupPage(container: AppContainer) {
     }
     var wipeStep by remember { mutableStateOf(0) }
 
+    Section("Companies")
+    CompaniesSection(container)
+    HorizontalDivider()
     Section("Export database")
     Hint("Saves every record, client, project and rate to one file. Keep it somewhere safe, like cloud storage or a computer.")
     Button(onClick = { exportLauncher.launch(container.backup.suggestedFileName()) }, shape = MaterialTheme.shapes.small) {
@@ -240,7 +243,7 @@ private fun BackupPage(container: AppContainer) {
 
     HorizontalDivider()
     Section("Import from Time Tracker")
-    Hint("Adds the clients, projects, entries and invoices from a Time Tracker app backup (timetracker_….db) to your data. Nothing here is replaced, and importing the same file twice adds nothing.")
+    Hint("Adds the clients, projects, entries and invoices from a Time Tracker app backup (timetracker_….db) to the active company. Nothing here is replaced, and importing the same file twice adds nothing.")
     OutlinedButton(onClick = { timetrackerLauncher.launch(arrayOf("*/*")) }, shape = MaterialTheme.shapes.small) {
         Icon(Icons.Filled.Upload, contentDescription = null)
         Spacer(Modifier.width(8.dp))
@@ -304,7 +307,18 @@ private fun AboutPage() {
     val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
     Text("Timewatch $version", style = MaterialTheme.typography.titleMedium)
     Hint("All data is stored on this phone. Connecting to a company server comes in a later version.")
-    Hint("Source: github.com/TimBuildIt/timewatch")
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    Section("Links")
+    LinkRow("Report a problem or ask for a feature", "https://github.com/TimBuildIt/timewatch/issues") { uri.openUri(it) }
+    LinkRow("Source code", "https://github.com/TimBuildIt/timewatch") { uri.openUri(it) }
+}
+
+@Composable
+private fun LinkRow(label: String, url: String, open: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable { open(url) }.padding(vertical = 10.dp)) {
+        Text(label, color = MaterialTheme.colorScheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        Text(url.removePrefix("https://"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 // ---- Building blocks

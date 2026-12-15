@@ -57,6 +57,11 @@ import com.timewatch.shared.model.ContactInfo
 import com.timewatch.shared.model.InvoiceExtras
 import com.timewatch.shared.report.ExportOptions
 import com.timewatch.shared.report.InvoiceHeader
+import com.timewatch.shared.report.LogoPosition
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import java.io.File
 import java.io.IOException
 
@@ -101,7 +106,8 @@ fun AppSettings.exportOptions(
     header = InvoiceHeader(
         businessName = businessName,
         business = business,
-        logoPath = InvoiceLogo.file(context).takeIf { hasLogo && it.exists() }?.absolutePath,
+        logoPath = InvoiceLogo.file(context).takeIf { hasLogo && printLogo && it.exists() }?.absolutePath,
+        logoPosition = logoPosition,
         billTo = billTo,
     ),
 )
@@ -111,12 +117,13 @@ fun AppSettings.exportOptions(
 fun InvoiceSettingsDialog(settings: AppSettings, store: SettingsStore, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
-            Column {
+            // Edge to edge: keep clear of the status and navigation bars and the keyboard.
+            Column(Modifier.systemBarsPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close") }
                     Text("Invoice settings", style = MaterialTheme.typography.titleLarge)
                 }
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp)) {
                     InvoiceSettingsContent(settings, store)
                 }
             }
@@ -177,7 +184,25 @@ fun InvoiceSettingsContent(settings: AppSettings, store: SettingsStore) {
                 }
             }
         }
-        Text("Printed at the top right of invoices.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (logo != null) {
+            Row(
+                Modifier.fillMaxWidth().toggleable(settings.printLogo, role = Role.Checkbox) { v -> store.update { it.copy(printLogo = v) } },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = settings.printLogo, onCheckedChange = null)
+                Text("Print the logo on invoices", modifier = Modifier.padding(start = 8.dp))
+            }
+            com.timewatch.app.ui.components.PickerField(
+                label = "Logo position",
+                options = LogoPosition.entries.map { com.timewatch.app.ui.components.PickerOption(it.name, it.label) },
+                selectedLabel = settings.logoPosition.label,
+                selectedId = settings.logoPosition.name,
+                onSelect = { id -> LogoPosition.entries.firstOrNull { it.name == id }?.let { p -> store.update { it.copy(logoPosition = p) } } },
+                noneLabel = null,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Text("Your details print at the top right of invoices, with the logo beside or above them.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         SectionTitle("Columns")
         Text(

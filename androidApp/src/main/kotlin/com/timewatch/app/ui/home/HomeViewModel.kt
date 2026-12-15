@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
@@ -57,22 +59,27 @@ data class HomeUiState(
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
     private val repo = container.timeEntries
-    private val accountId = container.accountId
+    /** The active company: switching it on Home switches everything here. */
+    private val accountId get() = container.activeAccountId.value
     private val savedWork = MutableStateFlow(container.settings.loadWork(accountId))
-    private val catalog = container.catalog.observe(accountId)
+    private val catalog = container.activeAccountId.flatMapLatest { container.catalog.observe(it) }
+
+    init {
+        container.activeAccountId.onEach { savedWork.value = container.settings.loadWork(it) }.launchIn(viewModelScope)
+    }
 
     // Ticks once a second only while the Home screen is visible, so nothing runs in the background.
     private val now = tickerFlow().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
 
-    private val entries = combine(now, container.settings.settings) { instant, _ -> container.periods.dateOf(instant) }
+    private val entries = combine(now, container.settings.settings, container.activeAccountId) { instant, _, account -> container.periods.dateOf(instant) to account }
         .distinctUntilChanged()
-        .flatMapLatest { date ->
+        .flatMapLatest { (date, account) ->
             val periods = container.periods
             // From the start of the week (for weekly overtime) or the year, whichever is earlier.
             val week = periods.week(date)
             val year = periods.year(date)
             val range = TimeRange(minOf(week.start, year.start), maxOf(week.end, year.end))
-            repo.observeRange(accountId, range).map { date to it }
+            repo.observeRange(account, range).map { date to it }
         }
 
     val state: StateFlow<HomeUiState> = combine(now, entries, savedWork, catalog) { now, (date, list), saved, catalog ->
