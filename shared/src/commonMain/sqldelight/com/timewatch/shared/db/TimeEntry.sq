@@ -17,6 +17,8 @@ CREATE TABLE time_entry (
     task_id TEXT REFERENCES task(id),
     rate_id TEXT REFERENCES rate(id),
     hourly_rate_cents INTEGER,
+    -- Added in schema v3: unbilled → invoiced → paid.
+    billing_status TEXT NOT NULL DEFAULT 'unbilled' CHECK (billing_status IN ('unbilled', 'invoiced', 'paid')),
     CHECK (end_at IS NULL OR end_at >= start_at)
 );
 
@@ -74,6 +76,11 @@ SET client_id = :clientId, project_id = :projectId, task_id = :taskId,
     rate_id = :rateId, hourly_rate_cents = :hourlyRateCents,
     updated_at = :updatedAt, pending_sync = 1
 WHERE id = :id;
+
+updateBillingStatus:
+UPDATE time_entry
+SET billing_status = :status, updated_at = :updatedAt, pending_sync = 1
+WHERE id IN :ids AND deleted_at IS NULL;
 
 softDelete:
 UPDATE time_entry

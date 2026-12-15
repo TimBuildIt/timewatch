@@ -24,7 +24,7 @@ import com.timewatch.app.ui.components.Bar
 import com.timewatch.app.ui.components.BarChart
 import com.timewatch.app.ui.components.StatTile
 import com.timewatch.app.ui.rememberNow
-import com.timewatch.shared.model.totalWorked
+import com.timewatch.app.ui.CatalogViewModel
 import com.timewatch.shared.time.TimeRange
 import com.timewatch.shared.time.formatHm
 import kotlinx.datetime.DateTimeUnit
@@ -38,20 +38,26 @@ private const val WEEKS_SHOWN = 12
 @Composable
 fun StatsScreen() {
     val vm = appViewModel { EntriesViewModel(it) }
-    val periods = remember { vm.periods }
+    val catalogVm = appViewModel { CatalogViewModel(it) }
+    val catalog by catalogVm.catalog.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val periods = remember(settings) { vm.periods }
     val now by rememberNow()
     val today = periods.dateOf(now)
 
     val thisWeekStart = periods.weekStart(today)
     val firstWeekStart = thisWeekStart.minus(WEEKS_SHOWN - 1, DateTimeUnit.WEEK)
     val yearStart = LocalDate(today.year, 1, 1)
-    val range = remember(today) {
+    val range = remember(today, periods) {
         val from = minOf(firstWeekStart, yearStart)
         periods.dates(from, maxOf(thisWeekStart.plus(1, DateTimeUnit.WEEK), LocalDate(today.year + 1, 1, 1)))
     }
     val entries by remember(range) { vm.observe(range) }.collectAsStateWithLifecycle(emptyList())
 
-    fun total(r: TimeRange) = entries.totalWorked(r, now)
+    val sheet = remember(entries, now, catalog, periods) { vm.timesheet(entries, now, catalog) }
+
+    // Every range here is made of whole working days.
+    fun total(r: TimeRange) = sheet.worked(periods.dateOf(r.start), periods.dateOf(r.end))
 
     val monthRange = periods.month(today)
     val monthDays = generateSequence(periods.monthStart(today)) { it.plus(1, DateTimeUnit.DAY) }

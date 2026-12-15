@@ -3,14 +3,19 @@ package com.timewatch.app.ui.reports
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.timewatch.app.ui.Fmt
 import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.report.CsvExporter
+import com.timewatch.shared.report.ExportOptions
 import com.timewatch.shared.report.TimeReport
 import com.timewatch.shared.time.formatDecimalHours
 import com.timewatch.shared.time.formatHm
@@ -19,21 +24,46 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import java.io.File
 import java.io.IOException
+import kotlin.time.Duration
+
+/** Rendered preview pages, plus how many pages the whole document has. */
+class PdfPreviewPages(val pages: List<Bitmap>, val pageCount: Int)
 
 /** Writes a report to a file in the app cache and opens the Android share sheet for it. */
 object ReportExporter {
 
-    fun shareCsv(context: Context, report: TimeReport, currency: String, onError: (String) -> Unit) = export(context, onError) {
-        val file = File(reportsDir(context), "${baseName(report)}.csv")
-        // BOM so Excel opens the file as UTF-8.
-        file.writeText("﻿" + CsvExporter.toCsv(report, currency))
-        file to "text/csv"
-    }
+    fun shareCsv(context: Context, report: TimeReport, currency: String, options: ExportOptions, onError: (String) -> Unit) =
+        export(context, onError) {
+            val file = File(reportsDir(context), "${baseName(report)}.csv")
+            // BOM so Excel opens the file as UTF-8.
+            file.writeText("﻿" + CsvExporter.toCsv(report, currency, options))
+            file to "text/csv"
+        }
 
-    fun sharePdf(context: Context, report: TimeReport, currency: String, onError: (String) -> Unit) = export(context, onError) {
-        val file = File(reportsDir(context), "${baseName(report)}.pdf")
-        TimesheetPdf.write(report, currency, file)
-        file to "application/pdf"
+    fun sharePdf(context: Context, report: TimeReport, currency: String, options: ExportOptions, onError: (String) -> Unit) =
+        export(context, onError) {
+            val file = File(reportsDir(context), "${baseName(report)}.pdf")
+            TimesheetPdf.write(report, currency, options, file)
+            file to "application/pdf"
+        }
+
+    /** Renders the first [maxPages] pages of the PDF at [widthPx] for an on-screen preview. Call off the main thread. */
+    fun renderPreview(context: Context, report: TimeReport, currency: String, options: ExportOptions, widthPx: Int, maxPages: Int = 3): PdfPreviewPages {
+        val file = File(reportsDir(context), "preview.pdf")
+        TimesheetPdf.write(report, currency, options, file)
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+            PdfRenderer(fd).use { renderer ->
+                val pages = (0 until minOf(maxPages, renderer.pageCount)).map { i ->
+                    renderer.openPage(i).use { page ->
+                        val bitmap = Bitmap.createBitmap(widthPx, widthPx * page.height / page.width, Bitmap.Config.ARGB_8888)
+                        bitmap.eraseColor(Color.WHITE)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap
+                    }
+                }
+                return PdfPreviewPages(pages, renderer.pageCount)
+            }
+        }
     }
 
     private fun export(context: Context, onError: (String) -> Unit, write: () -> Pair<File, String>) {
@@ -68,29 +98,63 @@ private object TimesheetPdf {
     private const val PAGE_H = 842
     private const val MARGIN = 40f
     private const val ROW_H = 16f
-    // Date, Start, End, Work (client · project · task — note), Worked, Hours, Amount (right edge)
-    private val columns = floatArrayOf(40f, 108f, 150f, 192f, 395f, 438f, 555f)
-    private val headers = listOf("Date", "Start", "End", "Work", "Worked", "Hours", "Amount")
 
-    fun write(report: TimeReport, currency: String, file: File) {
+    private enum class Align { Left, Right }
+    private class Column(val title: String, val width: Float, val align: Align = Align.Left)
+
+    fun write(report: TimeReport, currency: String, options: ExportOptions, file: File) {
         val title = Paint().apply { textSize = 18f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
         val text = Paint().apply { textSize = 9f; isAntiAlias = true }
         val bold = Paint(text).apply { typeface = Typeface.DEFAULT_BOLD }
-        val right = Paint(text).apply { textAlign = Paint.Align.RIGHT }
-        val boldRight = Paint(bold).apply { textAlign = Paint.Align.RIGHT }
         val line = Paint().apply { strokeWidth = 0.5f }
+
+        // Fixed columns first; Work (and Note) share what is left of the page width.
+        val timeW = if (Fmt.hour24) 44f else 54f
+        val fixed = buildList {
+            add(Column("Date", 62f))
+            add(Column("Start", timeW))
+            add(Column("End", timeW))
+            add(Column("Worked", 40f, Align.Right))
+            add(Column("Hours", 38f, Align.Right))
+            if (options.showAmounts) add(Column("Amount", 62f, Align.Right))
+        }
+        val free = PAGE_W - 2 * MARGIN - fixed.sumOf { it.width.toDouble() }.toFloat()
+        val work = Column("Work", if (options.showNotes) free * 0.55f else free)
+        val note = Column("Note", free * 0.45f)
+        val columns = buildList {
+            addAll(fixed.take(3))
+            add(work)
+            if (options.showNotes) add(note)
+            addAll(fixed.drop(3))
+        }
+        val xs = columns.runningFold(MARGIN) { x, c -> x + c.width }
 
         val doc = PdfDocument()
         var pageNo = 0
         lateinit var page: PdfDocument.Page
         var y = 0f
 
+        fun fit(value: String, width: Float, paint: Paint): String {
+            val n = paint.breakText(value, true, width, null)
+            return if (n < value.length) value.take((n - 1).coerceAtLeast(0)) + "…" else value
+        }
+
+        fun cell(i: Int, value: String, paint: Paint = text) {
+            val c = columns[i]
+            val v = fit(value, c.width - 6, paint)
+            if (c.align == Align.Right) {
+                page.canvas.drawText(v, xs[i] + c.width - 6 - paint.measureText(v), y, paint)
+            } else {
+                page.canvas.drawText(v, xs[i], y, paint)
+            }
+        }
+
+        fun cell(col: Column, value: String, paint: Paint = text) = cell(columns.indexOf(col), value, paint)
+        fun named(name: String) = columns.first { it.title == name }
+
         fun header() {
             y += ROW_H
-            headers.forEachIndexed { i, h ->
-                if (i == headers.lastIndex) page.canvas.drawText(h, columns[i], y, boldRight)
-                else page.canvas.drawText(h, columns[i], y, bold)
-            }
+            columns.forEachIndexed { i, c -> cell(i, c.title, bold) }
             page.canvas.drawLine(MARGIN, y + 4, PAGE_W - MARGIN, y + 4, line)
             y += 4
         }
@@ -117,34 +181,31 @@ private object TimesheetPdf {
             header()
         }
 
-        fun fit(value: String, width: Float): String {
-            val n = text.breakText(value, true, width, null)
-            return if (n < value.length) value.take((n - 1).coerceAtLeast(0)) + "…" else value
-        }
-
         newPage()
         report.rows.forEach { r ->
-            if (y + ROW_H > PAGE_H - MARGIN - ROW_H * 2) newPage()
+            if (y + ROW_H > PAGE_H - MARGIN - ROW_H * 3) newPage()
             y += ROW_H
-            val end = r.end?.let { if (it.date == r.date) Fmt.time(it.time) else "${Fmt.monthDay(it.date)} ${Fmt.time(it.time)}" } ?: "running"
-            val work = listOf(r.client, r.project, r.task).filter { it.isNotBlank() }.joinToString(" · ")
-            val description = listOf(work, r.note.replace('\n', ' ')).filter { it.isNotBlank() }.joinToString(" — ")
-            val c = page.canvas
-            c.drawText(Fmt.dayShort(r.date), columns[0], y, text)
-            c.drawText(Fmt.time(r.start.time), columns[1], y, text)
-            c.drawText(end, columns[2], y, text)
-            c.drawText(fit(description, columns[4] - columns[3] - 6), columns[3], y, text)
-            c.drawText(r.worked.formatHm(), columns[4], y, text)
-            c.drawText(r.worked.formatDecimalHours(), columns[5], y, text)
-            r.amountCents?.let { c.drawText(formatMoney(it, currency), columns[6], y, right) }
+            val end = r.end?.let { if (it.date == r.start.date) Fmt.time(it.time) else "${Fmt.monthDay(it.date)} ${Fmt.time(it.time)}" } ?: "running"
+            cell(named("Date"), Fmt.dayShort(r.date))
+            cell(named("Start"), Fmt.time(r.start.time))
+            cell(named("End"), end)
+            cell(work, listOf(r.client, r.project, r.task).filter { it.isNotBlank() }.joinToString(" · "))
+            if (options.showNotes) cell(note, r.note.replace('\n', ' '))
+            cell(named("Worked"), r.worked.formatHm())
+            cell(named("Hours"), r.worked.formatDecimalHours())
+            if (options.showAmounts) r.amountCents?.let { cell(named("Amount"), formatMoney(it, currency)) }
         }
         y += 6
         page.canvas.drawLine(MARGIN, y, PAGE_W - MARGIN, y, line)
         y += ROW_H
-        page.canvas.drawText("Total", columns[0], y, bold)
-        page.canvas.drawText(report.total.formatHm(), columns[4], y, bold)
-        page.canvas.drawText(report.total.formatDecimalHours(), columns[5], y, bold)
-        report.totalAmountCents?.let { page.canvas.drawText(formatMoney(it, currency), columns[6], y, boldRight) }
+        cell(named("Date"), "Total", bold)
+        cell(named("Worked"), report.total.formatHm(), bold)
+        cell(named("Hours"), report.total.formatDecimalHours(), bold)
+        if (options.showAmounts) report.totalAmountCents?.let { cell(named("Amount"), formatMoney(it, currency), bold) }
+        if (report.overtime > Duration.ZERO) {
+            y += ROW_H
+            page.canvas.drawText("Includes overtime ${report.overtime.formatHm()} (${report.overtime.formatDecimalHours()} h)", MARGIN, y, text)
+        }
         doc.finishPage(page)
 
         try {

@@ -1,96 +1,258 @@
 package com.timewatch.app.ui.settings
 
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.timewatch.app.AppContainer
+import com.timewatch.app.AppSettings
+import com.timewatch.app.ClockFormat
 import com.timewatch.app.ColorSource
 import com.timewatch.app.DarkMode
+import com.timewatch.app.SettingsStore
 import com.timewatch.app.TimewatchApp
+import com.timewatch.app.ui.components.TimeBox
+import com.timewatch.app.ui.runAction
 import com.timewatch.app.ui.theme.dynamicColorAvailable
+import com.timewatch.shared.time.DaySplit
+import kotlinx.coroutines.launch
 import kotlinx.datetime.DayOfWeek
+import java.time.format.TextStyle
+import java.util.Locale
+
+private enum class Category(val title: String, val summary: String, val icon: ImageVector) {
+    Appearance("Appearance", "Light / dark, colors, language", Icons.Filled.Palette),
+    Units("Units & formats", "Currency, week start, day start, 12/24-hour", Icons.Filled.Straighten),
+    Timer("Timer", "Stopping the timer", Icons.Filled.Timer),
+    Notifications("Notifications", "Reminders", Icons.Filled.Notifications),
+    Backup("Backup & restore", "Export or import the database", Icons.Filled.Backup),
+    About("About", "App version", Icons.Filled.Info),
+}
 
 @Composable
 fun SettingsScreen() {
     val context = LocalContext.current
-    val store = (context.applicationContext as TimewatchApp).container.settings
+    val container = (context.applicationContext as TimewatchApp).container
+    val store = container.settings
     val settings by store.settings.collectAsStateWithLifecycle()
-    val version = remember(context) {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    var open by rememberSaveable { mutableStateOf<Category?>(null) }
+
+    val category = open
+    if (category == null) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Text("Settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(16.dp))
+            Category.entries.forEach { c ->
+                ListItem(
+                    leadingContent = { Icon(c.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text(c.title) },
+                    supportingContent = { Text(c.summary) },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                    modifier = Modifier.clickable { open = c },
+                )
+                HorizontalDivider()
+            }
+        }
+        return
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall)
-
-        Section("UI colors")
-        ColorSource.entries.forEach { source ->
-            val enabled = source != ColorSource.Phone || dynamicColorAvailable
-            RadioRow(
-                label = source.label,
-                detail = if (!enabled) "Needs Android 12 or newer" else null,
-                selected = settings.colors == source,
-                enabled = enabled,
-            ) { store.update { it.copy(colors = source) } }
+    BackHandler { open = null }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { open = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            Text(category.title, style = MaterialTheme.typography.titleLarge)
         }
-
-        Section("Theme")
-        Choice(DarkMode.entries, settings.darkMode, { it.label }) { mode -> store.update { it.copy(darkMode = mode) } }
-
-        HorizontalDivider()
-        Section("First day of the week")
-        val days = listOf(DayOfWeek.MONDAY, DayOfWeek.SUNDAY, DayOfWeek.SATURDAY)
-        Choice(days, settings.firstDayOfWeek, { it.name.lowercase().replaceFirstChar(Char::uppercase) }) { day ->
-            store.update { it.copy(firstDayOfWeek = day) }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            when (category) {
+                Category.Appearance -> AppearancePage(settings, store)
+                Category.Units -> UnitsPage(settings, store)
+                Category.Timer -> TimerPage(settings, store)
+                Category.Notifications -> Hint("Nothing to set up yet. Reminders and a notification while the timer runs are planned.")
+                Category.Backup -> BackupPage(container)
+                Category.About -> AboutPage()
+            }
         }
+    }
+}
 
-        HorizontalDivider()
-        Section("Currency symbol")
-        OutlinedTextField(
-            value = settings.currency,
-            onValueChange = { value -> store.update { it.copy(currency = value.take(4)) } },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
+@Composable
+private fun AppearancePage(settings: AppSettings, store: SettingsStore) {
+    Section("Theme")
+    Choice(DarkMode.entries, settings.darkMode, { it.label }) { mode -> store.update { it.copy(darkMode = mode) } }
+    Section("Colors")
+    ColorSource.entries.forEach { source ->
+        val enabled = source != ColorSource.Phone || dynamicColorAvailable
+        RadioRow(
+            label = source.label,
+            detail = if (!enabled) "Needs Android 12 or newer" else null,
+            selected = settings.colors == source,
+            enabled = enabled,
+        ) { store.update { it.copy(colors = source) } }
+    }
+    Section("Language")
+    Text("English")
+    Hint("More languages will be added later.")
+}
 
-        HorizontalDivider()
-        Section("About")
-        Text("Timewatch $version", style = MaterialTheme.typography.bodyMedium)
-        Text(
-            "All data is stored on this phone. Connecting to a company server comes in a later version.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+@Composable
+private fun UnitsPage(settings: AppSettings, store: SettingsStore) {
+    Section("Currency symbol")
+    OutlinedTextField(
+        value = settings.currency,
+        onValueChange = { value -> store.update { it.copy(currency = value.take(4)) } },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Section("Start week on")
+    val days = DayOfWeek.entries
+    DropdownSetting(days, settings.firstDayOfWeek, { it.getDisplayName(TextStyle.FULL, Locale.getDefault()) }) { day ->
+        store.update { it.copy(firstDayOfWeek = day) }
+    }
+    Section("Start day at")
+    TimeBox("Working day begins", settings.dayStart, { t -> store.update { it.copy(dayStart = t) } }, Modifier.fillMaxWidth())
+    Hint("Work before this time counts toward the previous day. Useful for night shifts.")
+    Section("Time past the end of the day")
+    RadioRow("Split it between the days it was worked", null, settings.daySplit == DaySplit.AtBoundary, true) {
+        store.update { it.copy(daySplit = DaySplit.AtBoundary) }
+    }
+    RadioRow("Keep it all on the day the timer started", null, settings.daySplit == DaySplit.StartDay, true) {
+        store.update { it.copy(daySplit = DaySplit.StartDay) }
+    }
+    Section("Clock")
+    Choice(ClockFormat.entries, settings.clock, { it.label }) { c -> store.update { it.copy(clock = c) } }
+}
+
+@Composable
+private fun TimerPage(settings: AppSettings, store: SettingsStore) {
+    SwitchRow("Confirm before stopping the timer", null, settings.confirmStop) { v -> store.update { it.copy(confirmStop = v) } }
+    SwitchRow(
+        "Edit the record after stopping",
+        "Opens the entry so you can adjust times or add a note.",
+        settings.editAfterStop,
+    ) { v -> store.update { it.copy(editAfterStop = v) } }
+}
+
+@Composable
+private fun BackupPage(container: AppContainer) {
+    val scope = rememberCoroutineScope()
+    var pendingImport by remember { mutableStateOf<Uri?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) scope.launch {
+            if (container.runAction { container.backup.exportTo(uri) }) container.showMessage("Backup saved")
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pendingImport = uri }
+
+    Section("Export database")
+    Hint("Saves every record, client, project and rate to one file. Keep it somewhere safe, like cloud storage or a computer.")
+    Button(onClick = { exportLauncher.launch(container.backup.suggestedFileName()) }, shape = MaterialTheme.shapes.small) {
+        Icon(Icons.Filled.Download, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text("Export database")
+    }
+    HorizontalDivider()
+    Section("Import database")
+    Hint("Replaces all data on this phone with a backup file. Your current data is saved inside the app first, then the app restarts.")
+    OutlinedButton(onClick = { importLauncher.launch(arrayOf("*/*")) }, shape = MaterialTheme.shapes.small) {
+        Icon(Icons.Filled.Upload, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text("Import database")
+    }
+
+    pendingImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("Replace all data?") },
+            text = { Text("Everything on this phone will be replaced by the backup. A copy of the current data is kept inside the app. The app will restart.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    scope.launch { container.runAction { container.backup.importFrom(uri) } }
+                }) { Text("Replace", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } },
         )
     }
 }
 
 @Composable
+private fun AboutPage() {
+    val context = LocalContext.current
+    val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+    Text("Timewatch $version", style = MaterialTheme.typography.titleMedium)
+    Hint("All data is stored on this phone. Connecting to a company server comes in a later version.")
+    Hint("Source: github.com/TimBuildIt/timewatch")
+}
+
+// ---- Building blocks
+
+@Composable
 private fun Section(title: String) {
     Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -102,8 +264,22 @@ private fun RadioRow(label: String, detail: String?, selected: Boolean, enabled:
         RadioButton(selected = selected, onClick = null, enabled = enabled)
         Column(Modifier.padding(start = 12.dp)) {
             Text(label, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (detail != null) Hint(detail)
         }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(label)
+            if (detail != null) Hint(detail)
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -119,3 +295,20 @@ private fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onSe
         }
     }
 }
+
+@Composable
+private fun <T> DropdownSetting(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { expanded = true }, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
+            Text(label(selected), modifier = Modifier.weight(1f))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(text = { Text(label(option)) }, onClick = { onSelect(option); expanded = false })
+            }
+        }
+    }
+}
+

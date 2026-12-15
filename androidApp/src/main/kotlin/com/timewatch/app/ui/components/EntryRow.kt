@@ -1,28 +1,52 @@
 package com.timewatch.app.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.timewatch.app.ui.EntryItem
 import com.timewatch.app.ui.Fmt
+import com.timewatch.app.ui.theme.StatusColors
+import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.time.formatHm
+import com.timewatch.shared.time.formatHoursMinutes
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Duration
 
+fun BillingStatus.color(): Color = when (this) {
+    BillingStatus.Unbilled -> StatusColors.Unbilled
+    BillingStatus.Invoiced -> StatusColors.Invoiced
+    BillingStatus.Paid -> StatusColors.Paid
+}
+
+/**
+ * One record:
+ * ```
+ * ▌ 07:05 – 19:45                    12h 33m
+ * ▌ Client   Project · Task             $123
+ * ▌ note
+ * ```
+ * The bar on the left shows billing status: red not invoiced, yellow invoiced, green paid.
+ */
 @Composable
 fun EntryRow(
     item: EntryItem,
@@ -36,38 +60,54 @@ fun EntryRow(
     val startDate = entry.start.toLocalDateTime(timeZone).date
     val endText = entry.end?.let { end ->
         val endDate = end.toLocalDateTime(timeZone).date
-        if (endDate == startDate) Fmt.time(end, timeZone) else "${Fmt.dayShort(endDate)} ${Fmt.time(end, timeZone)}"
-    } ?: "now"
-    val work = catalog.describe(entry.work)
-    val details = buildList {
-        if (item.breaks > Duration.ZERO) add("Break ${item.breaks.formatHm()}")
+        if (endDate == startDate) Fmt.time(end, timeZone) else "${Fmt.monthDay(endDate)} ${Fmt.time(end, timeZone)}"
+    } ?: if (entry.isPaused) "on break" else "now"
+    val times = buildString {
+        if (showDate) append("${Fmt.dayShort(startDate)}  ")
+        append("${Fmt.time(entry.start, timeZone)} – $endText")
+    }
+    val client = catalog.client(entry.work.clientId)?.name
+    val project = listOfNotNull(catalog.project(entry.work.projectId)?.name, catalog.task(entry.work.taskId)?.name).joinToString(" · ")
+    val note = buildList {
         if (entry.note.isNotBlank()) add(entry.note)
+        if (item.breaks > Duration.ZERO) add("Break ${item.breaks.formatHm()}")
     }.joinToString(" · ")
-    val amount = entry.hourlyRateCents?.let { formatMoney(com.timewatch.shared.model.amountFor(item.worked, it), currency) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
-    ListItem(
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
-        leadingContent = {
-            val icon = when {
-                entry.isPaused -> Icons.Filled.Pause
-                entry.isRunning -> Icons.Filled.PlayArrow
-                else -> Icons.Filled.Schedule
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+    ) {
+        Box(Modifier.width(5.dp).fillMaxHeight().background(entry.billingStatus.color()))
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    times,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (entry.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(item.worked.formatHoursMinutes(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
-            Icon(icon, contentDescription = null, tint = if (entry.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-        },
-        overlineContent = if (showDate) ({ Text(Fmt.dayShort(startDate)) }) else null,
-        headlineContent = { Text("${Fmt.time(entry.start, timeZone)} – $endText") },
-        supportingContent = if (work.isNotEmpty() || details.isNotEmpty()) ({
-            Column {
-                if (work.isNotEmpty()) Text(work, maxLines = 1, color = MaterialTheme.colorScheme.primary)
-                if (details.isNotEmpty()) Text(details, maxLines = 2)
+            if (client != null || project.isNotEmpty() || item.amountCents != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f)) {
+                        if (client != null) {
+                            Text(client, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Box(Modifier.width(16.dp))
+                        }
+                        Text(project, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    item.amountCents?.let { Text(formatMoney(it, currency), fontWeight = FontWeight.SemiBold) }
+                }
             }
-        }) else null,
-        trailingContent = {
-            Column(horizontalAlignment = Alignment.End) {
-                Text(item.worked.formatHm(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                if (amount != null) Text(amount, style = MaterialTheme.typography.bodySmall)
+            if (note.isNotEmpty()) {
+                Text(note, style = MaterialTheme.typography.bodyMedium, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-        },
-    )
+        }
+    }
 }

@@ -3,6 +3,8 @@ package com.timewatch.app.ui.components
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -38,6 +40,45 @@ fun FilterMenuChip(
             }
             options.forEach { option ->
                 DropdownMenuItem(text = { Text(option.label) }, onClick = { onSelect(option.id); open = false })
+            }
+        }
+    }
+}
+
+/**
+ * A filter chip with a checkbox menu (any number of options). The chip only shows [title];
+ * it is highlighted while anything is selected.
+ */
+@Composable
+fun MultiFilterChip(
+    title: String,
+    options: List<PickerOption>,
+    selected: List<String>,
+    onChange: (List<String>) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = selected.isNotEmpty(),
+            onClick = { open = true },
+            label = { Text(title, maxLines = 1) },
+            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (options.isEmpty()) {
+                DropdownMenuItem(text = { Text("Nothing to filter by yet") }, enabled = false, onClick = {})
+            }
+            options.forEach { option ->
+                val checked = option.id in selected
+                DropdownMenuItem(
+                    leadingIcon = { Checkbox(checked = checked, onCheckedChange = null) },
+                    text = { Text(option.label) },
+                    onClick = { onChange(if (checked) selected - option.id else selected + option.id) },
+                )
+            }
+            if (selected.isNotEmpty()) {
+                HorizontalDivider()
+                DropdownMenuItem(text = { Text("Clear") }, onClick = { onChange(emptyList()); open = false })
             }
         }
     }

@@ -66,6 +66,10 @@ fun HomeScreen() {
     val settings by entriesVm.settings.collectAsStateWithLifecycle()
     var pickFor by remember { mutableStateOf<PickFor?>(null) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
+    var confirmStop by remember { mutableStateOf(false) }
+    fun stop(time: kotlinx.datetime.LocalTime?) = vm.punchOut(time) { stopped ->
+        if (settings.editAfterStop) editing = EditTarget.Existing(stopped)
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -78,7 +82,7 @@ fun HomeScreen() {
                 state = state,
                 onPunchIn = vm::punchIn,
                 onStartedAt = { pickFor = PickFor.StartedAt },
-                onPunchOut = vm::punchOut,
+                onPunchOut = { if (settings.confirmStop) confirmStop = true else stop(null) },
                 onStoppedAt = { pickFor = PickFor.StoppedAt },
                 onTogglePause = vm::togglePause,
             )
@@ -112,8 +116,19 @@ fun HomeScreen() {
         TimePickerDialogFor(
             title = if (mode == PickFor.StartedAt) "Started at" else "Stopped at",
             initial = nowTime,
-            onPick = { if (mode == PickFor.StartedAt) vm.punchInAt(it) else vm.punchOutAt(it) },
+            onPick = { if (mode == PickFor.StartedAt) vm.punchInAt(it) else stop(it) },
             onDismiss = { pickFor = null },
+        )
+    }
+    if (confirmStop) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("Stop the timer?") },
+            text = { Text("You've worked ${state.currentWorked.formatHm()} on this record.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmStop = false; stop(null) }) { Text("Punch out") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmStop = false }) { Text("Keep working") } },
         )
     }
     editing?.let { EntryEditor(it, entriesVm, catalogVm, catalog, settings.currency, state.timeZone, onClose = { editing = null }) }

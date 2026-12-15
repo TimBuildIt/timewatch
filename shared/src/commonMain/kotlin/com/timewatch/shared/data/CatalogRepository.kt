@@ -5,6 +5,7 @@ import app.cash.sqldelight.coroutines.mapToList
 import com.timewatch.shared.db.TimewatchDatabase
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.Client
+import com.timewatch.shared.model.Overtime
 import com.timewatch.shared.model.Project
 import com.timewatch.shared.model.Rate
 import com.timewatch.shared.model.Task
@@ -35,8 +36,13 @@ class CatalogRepository(
         Catalog(
             clients = clients.map { Client(it.id, it.name, it.default_rate_id, it.deleted_at != null) },
             projects = projects.map { Project(it.id, it.client_id, it.name, it.default_rate_id, it.deleted_at != null) },
-            tasks = tasks.map { Task(it.id, it.name, it.deleted_at != null) },
-            rates = rates.map { Rate(it.id, it.name, it.hourly_cents, it.deleted_at != null) },
+            tasks = tasks.map { Task(it.id, it.project_id, it.name, it.deleted_at != null) },
+            rates = rates.map {
+                Rate(
+                    it.id, it.name, it.hourly_cents, it.deleted_at != null,
+                    Overtime(it.overtime_daily_minutes?.toInt(), it.overtime_weekly_minutes?.toInt(), it.overtime_percent.toInt()),
+                )
+            },
         )
     }
 
@@ -58,9 +64,12 @@ class CatalogRepository(
         db.clientQueries.update(clean, defaultRateId, now(), id)
     }
 
-    /** Also removes the client's projects from the pickers. Existing entries keep their history. */
-    suspend fun deleteClient(id: String) = write {
+    /** Also removes the client's projects and their tasks from the pickers. Existing entries keep their history. */
+    suspend fun deleteClient(accountId: String, id: String) = write {
         val now = now()
+        db.projectQueries.selectAll(accountId).executeAsList()
+            .filter { it.client_id == id && it.deleted_at == null }
+            .forEach { db.taskQueries.softDeleteForProject(now, it.id) }
         db.projectQueries.softDeleteForClient(now, id)
         db.clientQueries.softDelete(now, id)
     }
@@ -84,43 +93,60 @@ class CatalogRepository(
         db.projectQueries.update(clientId, clean, defaultRateId, now(), id)
     }
 
-    suspend fun deleteProject(id: String) = write { db.projectQueries.softDelete(now(), id) }
+    /** Also removes the project's tasks from the pickers. */
+    suspend fun deleteProject(id: String) = write {
+        val now = now()
+        db.taskQueries.softDeleteForProject(now, id)
+        db.projectQueries.softDelete(now, id)
+    }
 
     // ---- Tasks
 
-    suspend fun addTask(accountId: String, name: String): String = write {
+    /** Tasks belong to a project; the same name may exist in different projects. */
+    suspend fun addTask(accountId: String, name: String, projectId: String?): String = write {
         val clean = requireName(name)
         db.taskQueries.selectAll(accountId).executeAsList()
-            .firstOrNull { it.deleted_at == null && it.name.equals(clean, ignoreCase = true) }
+            .firstOrNull { it.deleted_at == null && it.project_id == projectId && it.name.equals(clean, ignoreCase = true) }
             ?.let { return@write it.id }
-        newId().also { db.taskQueries.insert(it, accountId, clean, now(), now()) }
+        newId().also { db.taskQueries.insert(it, accountId, clean, projectId, now(), now()) }
     }
 
-    suspend fun updateTask(accountId: String, id: String, name: String) = write {
+    suspend fun updateTask(accountId: String, id: String, name: String, projectId: String?) = write {
         val clean = requireName(name)
-        if (db.taskQueries.selectAll(accountId).executeAsList()
-                .any { it.id != id && it.deleted_at == null && it.name.equals(clean, ignoreCase = true) }
-        ) throw TimeTrackingException("A task named \"$clean\" already exists.")
-        db.taskQueries.update(clean, now(), id)
+        if (db.taskQueries.selectAll(accountId).executeAsList().any {
+                it.id != id && it.deleted_at == null && it.project_id == projectId && it.name.equals(clean, ignoreCase = true)
+            }
+        ) throw TimeTrackingException("That project already has a task named \"$clean\".")
+        db.taskQueries.update(clean, projectId, now(), id)
     }
 
     suspend fun deleteTask(id: String) = write { db.taskQueries.softDelete(now(), id) }
 
     // ---- Rates
 
-    suspend fun addRate(accountId: String, name: String, hourlyCents: Long): String = write {
+    suspend fun addRate(accountId: String, name: String, hourlyCents: Long, overtime: Overtime = Overtime.NONE): String = write {
         requireAmount(hourlyCents)
+        requireOvertime(overtime)
         val clean = name.trim()
         db.rateQueries.selectAll(accountId).executeAsList()
             .firstOrNull { it.deleted_at == null && it.hourly_cents == hourlyCents && it.name.equals(clean, ignoreCase = true) }
             ?.let { return@write it.id }
-        newId().also { db.rateQueries.insert(it, accountId, clean, hourlyCents, now(), now()) }
+        newId().also {
+            db.rateQueries.insert(
+                it, accountId, clean, hourlyCents,
+                overtime.dailyMinutes?.toLong(), overtime.weeklyMinutes?.toLong(), overtime.percent.toLong(), now(), now(),
+            )
+        }
     }
 
     /** Changing a rate's amount affects new work only; entries keep the rate they were recorded with. */
-    suspend fun updateRate(id: String, name: String, hourlyCents: Long) = write {
+    suspend fun updateRate(id: String, name: String, hourlyCents: Long, overtime: Overtime = Overtime.NONE) = write {
         requireAmount(hourlyCents)
-        db.rateQueries.update(name.trim(), hourlyCents, now(), id)
+        requireOvertime(overtime)
+        db.rateQueries.update(
+            name.trim(), hourlyCents,
+            overtime.dailyMinutes?.toLong(), overtime.weeklyMinutes?.toLong(), overtime.percent.toLong(), now(), id,
+        )
     }
 
     suspend fun deleteRate(id: String) = write { db.rateQueries.softDelete(now(), id) }
@@ -138,5 +164,10 @@ class CatalogRepository(
 
     private fun requireAmount(cents: Long) {
         if (cents < 0) throw TimeTrackingException("A rate can't be negative.")
+    }
+
+    private fun requireOvertime(o: Overtime) {
+        if ((o.dailyMinutes ?: 0) < 0 || (o.weeklyMinutes ?: 0) < 0) throw TimeTrackingException("Overtime hours can't be negative.")
+        if (o.percent < 100) throw TimeTrackingException("Overtime pay must be at least 100% of the rate.")
     }
 }

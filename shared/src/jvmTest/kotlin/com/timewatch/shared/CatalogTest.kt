@@ -6,6 +6,7 @@ import com.timewatch.shared.data.CatalogRepository
 import com.timewatch.shared.data.TimeEntryRepository
 import com.timewatch.shared.data.createTimewatchDatabase
 import com.timewatch.shared.db.TimewatchDatabase
+import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.WorkSelection
 import com.timewatch.shared.money.RateInput
 import com.timewatch.shared.money.formatMoney
@@ -87,6 +88,53 @@ class CatalogTest {
     }
 
     @Test
+    fun tasksBelongToProjectsAndPickingOneSetsTheProject() = runTest {
+        val client = catalog.addClient(account, "Acme")
+        val kitchen = catalog.addProject(account, "Kitchen", client)
+        val bath = catalog.addProject(account, "Bath", client)
+        val framing = catalog.addTask(account, "Framing", kitchen)
+        assertEquals(framing, catalog.addTask(account, "framing", kitchen))
+        val bathFraming = catalog.addTask(account, "Framing", bath)
+        assert(framing != bathFraming)
+        val cat = catalog.observe(account).first()
+        assertEquals(listOf(framing), cat.tasksFor(kitchen).map { it.id })
+        assertEquals(WorkSelection(client, kitchen, framing, null), WorkSelection.NONE.withTask(framing, cat))
+        // Switching project drops a task of the old project.
+        assertNull(WorkSelection.NONE.withTask(framing, cat).withProject(bath, cat).taskId)
+        // Deleting the project removes its tasks from the pickers.
+        catalog.deleteProject(kitchen)
+        assertEquals(emptyList(), catalog.observe(account).first().tasksFor(kitchen).filter { it.projectId == kitchen })
+    }
+
+    @Test
+    fun billingStatusIsSaved() = runTest {
+        val id = entries.addEntry(account, now - 2.hours, now - 1.hours, "")
+        entries.setBillingStatus(listOf(id), BillingStatus.Invoiced)
+        assertEquals(BillingStatus.Invoiced, entries.observeRange(account, everything).first().single().billingStatus)
+    }
+
+    @Test
+    fun migratesVersion2DatabaseWithoutLosingData() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties().apply { put("foreign_keys", "true") })
+        val v2 = javaClass.getResource("/schema_v2.sql")!!.readText()
+        v2.split(";").map { it.trim() }.filter { it.isNotEmpty() }.forEach { driver.execute(null, it, 0) }
+        driver.execute(null, "INSERT INTO server_account VALUES ('a','This device',NULL,NULL,0,0,NULL)", 0)
+        driver.execute(null, "INSERT INTO rate (id, account_id, name, hourly_cents, created_at, updated_at) VALUES ('r','a','Std',7500,0,0)", 0)
+        driver.execute(null, "INSERT INTO task (id, account_id, name, created_at, updated_at) VALUES ('t','a','Travel',0,0)", 0)
+        driver.execute(null, "INSERT INTO time_entry (id, account_id, start_at, end_at, note, created_at, updated_at, rate_id, hourly_rate_cents) VALUES ('e','a',1000,3601000,'old',0,0,'r',7500)", 0)
+
+        TimewatchDatabase.Schema.migrate(driver, 2, TimewatchDatabase.Schema.version)
+
+        val db = TimewatchDatabase(driver)
+        val entry = db.timeEntryQueries.selectById("e").executeAsOne()
+        assertEquals(7500, entry.hourly_rate_cents)
+        assertEquals("unbilled", entry.billing_status)
+        assertNull(db.taskQueries.selectAll("a").executeAsOne().project_id)
+        assertEquals(150, db.rateQueries.selectById("r").executeAsOne().overtime_percent)
+        assertSameColumnsAsFreshInstall(driver)
+    }
+
+    @Test
     fun migratesVersion1DatabaseWithoutLosingEntries() {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties().apply { put("foreign_keys", "true") })
         val v1 = javaClass.getResource("/schema_v1.sql")!!.readText()
@@ -104,7 +152,11 @@ class CatalogTest {
         db.timeEntryQueries.updateWork("c", null, null, null, null, 1, "e")
         assertEquals("c", db.timeEntryQueries.selectById("e").executeAsOne().client_id)
 
-        // Migrated schema must match a fresh install, column for column.
+        assertSameColumnsAsFreshInstall(driver)
+    }
+
+    // Migrated schema must match a fresh install, column for column.
+    private fun assertSameColumnsAsFreshInstall(driver: JdbcSqliteDriver) {
         val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         TimewatchDatabase.Schema.create(fresh)
         for (table in listOf("server_account", "time_entry", "time_pause", "client", "project", "task", "rate")) {
@@ -115,7 +167,7 @@ class CatalogTest {
     private fun columns(driver: JdbcSqliteDriver, table: String): List<String> =
         driver.executeQuery(null, "PRAGMA table_info($table)", { cursor ->
             val out = mutableListOf<String>()
-            while (cursor.next().value) out += "${cursor.getString(1)} ${cursor.getString(2)} ${cursor.getLong(3)}"
+            while (cursor.next().value) out += "${cursor.getString(1)} ${cursor.getString(2)} ${cursor.getLong(3)} ${cursor.getString(4)}"
             app.cash.sqldelight.db.QueryResult.Value(out.sorted())
         }, 0).value
 }

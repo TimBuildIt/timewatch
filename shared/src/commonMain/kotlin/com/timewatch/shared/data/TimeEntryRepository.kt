@@ -5,6 +5,7 @@ import app.cash.sqldelight.coroutines.mapToList
 import com.timewatch.shared.db.Time_entry
 import com.timewatch.shared.db.Time_pause
 import com.timewatch.shared.db.TimewatchDatabase
+import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.Pause
 import com.timewatch.shared.model.TimeEntry
 import com.timewatch.shared.model.WorkSelection
@@ -43,6 +44,10 @@ class TimeEntryRepository(
             val pausesByEntry = pauseRows.map { it.toModel() }.groupBy { it.entryId }
             entryRows.map { it.toModel(pausesByEntry[it.id].orEmpty()) }
         }
+    }
+
+    suspend fun entry(id: String): TimeEntry? = withContext(ioContext) {
+        entries.selectById(id).executeAsOneOrNull()?.let { it.toModel(pausesOf(it.id)) }
     }
 
     suspend fun running(accountId: String): TimeEntry? = withContext(ioContext) {
@@ -125,7 +130,14 @@ class TimeEntryRepository(
         }
 
     /** Change times or note. [end] may only be null for the entry that is currently running. */
-    suspend fun updateEntry(id: String, start: Instant, end: Instant?, note: String, work: WorkSelection) =
+    suspend fun updateEntry(
+        id: String,
+        start: Instant,
+        end: Instant?,
+        note: String,
+        work: WorkSelection,
+        billingStatus: BillingStatus? = null,
+    ) =
         withContext(ioContext) {
             val now = clock.now()
             db.transaction {
@@ -140,6 +152,7 @@ class TimeEntryRepository(
                 // Keep the recorded rate amount unless a different rate was chosen.
                 val cents = if (work.rateId == existing.rate_id) existing.hourly_rate_cents else rateCents(work.rateId)
                 entries.updateDetails(start.ms, end?.ms, note.trim(), work.clientId, work.projectId, work.taskId, work.rateId, cents, now.ms, id)
+                if (billingStatus != null) entries.updateBillingStatus(billingStatus.dbValue, now.ms, listOf(id))
             }
         }
 
@@ -151,6 +164,13 @@ class TimeEntryRepository(
             val cents = if (work.rateId == running.rate_id) running.hourly_rate_cents else rateCents(work.rateId)
             entries.updateWork(work.clientId, work.projectId, work.taskId, work.rateId, cents, now.ms, running.id)
         }
+    }
+
+    /** Mark entries unbilled, invoiced or paid (e.g. everything on an exported invoice). */
+    suspend fun setBillingStatus(ids: Collection<String>, status: BillingStatus) = withContext(ioContext) {
+        if (ids.isEmpty()) return@withContext
+        val now = clock.now().ms
+        db.transaction { ids.chunked(500).forEach { entries.updateBillingStatus(status.dbValue, now, it) } }
     }
 
     /** Soft delete: the row stays as a tombstone so the deletion can sync to other devices. */
@@ -198,6 +218,7 @@ private fun Time_entry.toModel(pauses: List<Pause>) = TimeEntry(
     pauses = pauses,
     work = WorkSelection(client_id, project_id, task_id, rate_id),
     hourlyRateCents = hourly_rate_cents,
+    billingStatus = BillingStatus.fromDb(billing_status),
 )
 
 private fun Time_pause.toModel() = Pause(

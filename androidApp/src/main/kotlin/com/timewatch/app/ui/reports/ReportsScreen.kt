@@ -1,39 +1,52 @@
 package com.timewatch.app.ui.reports
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,16 +56,22 @@ import com.timewatch.app.ui.EntriesViewModel
 import com.timewatch.app.ui.Fmt
 import com.timewatch.app.ui.LocalDateSaver
 import com.timewatch.app.ui.appViewModel
+import com.timewatch.app.ui.components.DateRangeDialog
+import com.timewatch.app.ui.components.FilterMenuChip
 import com.timewatch.app.ui.components.PickerField
 import com.timewatch.app.ui.components.PickerOption
-import com.timewatch.app.ui.components.pickerMillisToDate
-import com.timewatch.app.ui.components.toPickerMillis
+import com.timewatch.app.ui.components.color
 import com.timewatch.app.ui.rememberNow
-import com.timewatch.shared.report.ReportBuilder
+import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.money.formatMoney
+import com.timewatch.shared.report.ExportOptions
+import com.timewatch.shared.report.ReportBuilder
+import com.timewatch.shared.report.TimeReport
 import com.timewatch.shared.time.Periods
 import com.timewatch.shared.time.formatDecimalHours
 import com.timewatch.shared.time.formatHm
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
@@ -65,7 +84,7 @@ enum class ReportPeriod(val label: String) {
     ThisMonth("This month"),
     LastMonth("Last month"),
     ThisYear("This year"),
-    Custom("Custom…"),
+    Custom("Custom"),
 }
 
 /** Inclusive local-date bounds of a preset period. */
@@ -78,6 +97,8 @@ private fun ReportPeriod.dates(periods: Periods, today: LocalDate): Pair<LocalDa
     ReportPeriod.Custom -> today to today
 }
 
+private const val ALL = "all"
+
 @Composable
 fun ReportsScreen() {
     val vm = appViewModel { EntriesViewModel(it) }
@@ -86,24 +107,32 @@ fun ReportsScreen() {
     val catalogVm = appViewModel { CatalogViewModel(it) }
     val catalog by catalogVm.catalog.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val periods = remember(settings.firstDayOfWeek) { vm.periods }
-    var clientId by rememberSaveable { mutableStateOf<String?>(null) }
+    val periods = remember(settings) { vm.periods }
     val now by rememberNow()
     val today = periods.dateOf(now)
 
     var period by rememberSaveable { mutableStateOf(ReportPeriod.ThisWeek) }
     var customFrom by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(periods.monthStart(today)) }
     var customTo by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(today) }
+    var clientId by rememberSaveable { mutableStateOf<String?>(null) }
+    var status by rememberSaveable { mutableStateOf(ALL) }
+    var showAmounts by rememberSaveable { mutableStateOf(true) }
+    var showNotes by rememberSaveable { mutableStateOf(true) }
     var pickRange by remember { mutableStateOf(false) }
+    var markAs by remember { mutableStateOf<BillingStatus?>(null) }
 
     val (from, to) = if (period == ReportPeriod.Custom) customFrom to customTo else period.dates(periods, today)
-    val range = remember(from, to) { periods.dates(from, to.plus(1, DateTimeUnit.DAY)) }
+    // From the start of the week so weekly overtime is counted correctly.
+    val range = remember(from, to, periods) { periods.dates(periods.weekStart(from), to.plus(1, DateTimeUnit.DAY)) }
     val entries by remember(range) { vm.observe(range) }.collectAsStateWithLifecycle(emptyList())
     val clientName = catalog.client(clientId)?.name
-    val report = remember(entries, from, to, now, catalog, clientId) {
-        val forClient = if (clientId == null) entries else entries.filter { it.work.clientId == clientId }
-        ReportBuilder.build(forClient, from, to, periods, now, catalog, clientName)
+    val report = remember(entries, from, to, now, catalog, clientId, status, periods) {
+        val sheet = vm.timesheet(entries, now, catalog)
+        ReportBuilder.build(sheet, from, to, catalog, clientName) { e ->
+            (clientId == null || e.work.clientId == clientId) && (status == ALL || e.billingStatus.name == status)
+        }
     }
+    val options = ExportOptions(showAmounts = showAmounts, showNotes = showNotes)
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Reports & invoices", style = MaterialTheme.typography.headlineSmall) }
@@ -116,44 +145,42 @@ fun ReportsScreen() {
                             period = p
                             if (p == ReportPeriod.Custom) pickRange = true
                         },
-                        label = { Text(p.label) },
+                        leadingIcon = if (p == ReportPeriod.Custom) ({ Icon(Icons.Filled.DateRange, null, Modifier.size(18.dp)) }) else null,
+                        label = { Text(if (p == ReportPeriod.Custom && period == p) "${Fmt.monthDay(from)} – ${Fmt.monthDay(to)}" else p.label) },
                     )
                 }
             }
         }
         item {
-            PickerField(
-                label = "Client",
-                options = catalog.activeClients.map { PickerOption(it.id, it.name) },
-                selectedLabel = clientName,
-                onSelect = { clientId = it },
-                noneLabel = "All clients",
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PickerField(
+                    label = "Client",
+                    options = catalog.activeClients.map { PickerOption(it.id, it.name) },
+                    selectedLabel = clientName,
+                    onSelect = { clientId = it },
+                    noneLabel = "All clients",
+                    modifier = Modifier.weight(1f),
+                )
+                FilterMenuChip(
+                    "Status",
+                    listOf(PickerOption(ALL, "All")) + BillingStatus.entries.map { PickerOption(it.name, it.label) },
+                    status,
+                    { status = it ?: ALL },
+                    allLabel = null,
+                )
+            }
         }
+        item { SummaryCard(report, from, to, settings.currency) }
         item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${Fmt.date(from)} – ${Fmt.date(to)}", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "${report.total.formatHm()}  (${report.total.formatDecimalHours()} h)",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    report.totalAmountCents?.let {
-                        Text(formatMoney(it, settings.currency), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Text(
-                        "${plural(report.daysWorked, "day")} worked · ${plural(report.rows.size, "entry", "entries")}",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            Column {
+                OptionRow("Show dollar amounts", showAmounts) { showAmounts = it }
+                OptionRow("Show notes column", showNotes) { showNotes = it }
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = { ReportExporter.sharePdf(context, report, settings.currency, container::showMessage) },
+                    onClick = { ReportExporter.sharePdf(context, report, settings.currency, options, container::showMessage) },
                     enabled = report.rows.isNotEmpty(),
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1f),
@@ -163,7 +190,7 @@ fun ReportsScreen() {
                     Text("Export PDF")
                 }
                 OutlinedButton(
-                    onClick = { ReportExporter.shareCsv(context, report, settings.currency, container::showMessage) },
+                    onClick = { ReportExporter.shareCsv(context, report, settings.currency, options, container::showMessage) },
                     enabled = report.rows.isNotEmpty(),
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1f),
@@ -174,6 +201,21 @@ fun ReportsScreen() {
                 }
             }
         }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(BillingStatus.Invoiced, BillingStatus.Paid).forEach { s ->
+                    Button(
+                        onClick = { markAs = s },
+                        enabled = report.rows.any { it.billingStatus != s && it.end != null },
+                        shape = MaterialTheme.shapes.small,
+                        colors = ButtonDefaults.buttonColors(containerColor = s.color(), contentColor = Color.Black),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Mark ${s.label.lowercase()}") }
+                }
+            }
+        }
+        item { Text("Preview", style = MaterialTheme.typography.titleMedium) }
+        item { PdfPreview(report, settings.currency, options) }
         item { Text("Daily breakdown", style = MaterialTheme.typography.titleMedium) }
         val workedDays = report.days.filter { it.worked > Duration.ZERO }
         if (workedDays.isEmpty()) {
@@ -188,28 +230,108 @@ fun ReportsScreen() {
     }
 
     if (pickRange) {
-        val state = rememberDateRangePickerState(
-            initialSelectedStartDateMillis = customFrom.toPickerMillis(),
-            initialSelectedEndDateMillis = customTo.toPickerMillis(),
-        )
-        DatePickerDialog(
-            onDismissRequest = { pickRange = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val start = state.selectedStartDateMillis?.pickerMillisToDate()
-                        val end = state.selectedEndDateMillis?.pickerMillisToDate() ?: start
-                        if (start != null && end != null) {
-                            customFrom = start
-                            customTo = end
-                        }
-                        pickRange = false
-                    },
-                ) { Text("OK") }
+        DateRangeDialog(
+            initialFrom = customFrom,
+            initialTo = customTo,
+            onPick = { start, end ->
+                customFrom = start
+                customTo = end
             },
-            dismissButton = { TextButton(onClick = { pickRange = false }) { Text("Cancel") } },
-        ) {
-            DateRangePicker(state = state, modifier = Modifier.weight(1f))
+            onDismiss = { pickRange = false },
+        )
+    }
+
+    markAs?.let { target ->
+        // Running entries aren't finished, so they are never marked.
+        val ids = report.rows.filter { it.billingStatus != target && it.end != null }.map { it.entryId }
+        AlertDialog(
+            onDismissRequest = { markAs = null },
+            title = { Text("Mark ${ids.size} ${if (ids.size == 1) "entry" else "entries"} ${target.label.lowercase()}?") },
+            text = { Text("Every finished entry in this report (${Fmt.date(from)} – ${Fmt.date(to)}${clientName?.let { ", $it" }.orEmpty()}) will be marked ${target.label.lowercase()}. You can change an entry back in its editor.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.setBillingStatus(ids, target)
+                    markAs = null
+                }) { Text("Mark ${target.label.lowercase()}") }
+            },
+            dismissButton = { TextButton(onClick = { markAs = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun SummaryCard(report: TimeReport, from: LocalDate, to: LocalDate, currency: String) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("${Fmt.date(from)} – ${Fmt.date(to)}", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "${report.total.formatHm()}  (${report.total.formatDecimalHours()} h)",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            report.totalAmountCents?.let {
+                Text(formatMoney(it, currency), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            }
+            if (report.overtime > Duration.ZERO) {
+                Text("Includes ${report.overtime.formatHm()} overtime", color = MaterialTheme.colorScheme.tertiary)
+            }
+            Text(
+                "${plural(report.daysWorked, "day")} worked · ${plural(report.rows.size, "entry", "entries")}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OptionRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+/** Renders the PDF exactly as it will be exported. Re-renders only when the report or options change. */
+@Composable
+private fun PdfPreview(report: TimeReport, currency: String, options: ExportOptions) {
+    val context = LocalContext.current
+    var preview by remember { mutableStateOf<PdfPreviewPages?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(report, currency, options, Fmt.hour24) {
+        try {
+            preview = withContext(Dispatchers.IO) { ReportExporter.renderPreview(context, report, currency, options, widthPx = 1000) }
+            failed = false
+        } catch (e: Exception) {
+            android.util.Log.e("Timewatch", "Preview failed", e)
+            failed = true
+        }
+    }
+    val current = preview
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            failed -> Text("Couldn't show the preview.", color = MaterialTheme.colorScheme.error)
+            current == null -> Text("Preparing preview…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> {
+                current.pages.forEach { bitmap ->
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Invoice preview page",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(bitmap.width.toFloat() / bitmap.height)
+                            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline), RectangleShape),
+                    )
+                }
+                if (current.pageCount > current.pages.size) {
+                    Text(
+                        "+ ${current.pageCount - current.pages.size} more page${if (current.pageCount - current.pages.size == 1) "" else "s"} in the export",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

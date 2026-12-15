@@ -1,0 +1,10 @@
+-- Schema v2 -> v3 (app 0.3.0): tasks belong to a project, billing status on entries, overtime on rates.
+-- Additive only: existing rows keep their data. Existing tasks keep project_id NULL ("all projects").
+
+ALTER TABLE task ADD COLUMN project_id TEXT REFERENCES project(id);
+
+ALTER TABLE time_entry ADD COLUMN billing_status TEXT NOT NULL DEFAULT 'unbilled' CHECK (billing_status IN ('unbilled', 'invoiced', 'paid'));
+
+ALTER TABLE rate ADD COLUMN overtime_daily_minutes INTEGER CHECK (overtime_daily_minutes IS NULL OR overtime_daily_minutes >= 0);
+ALTER TABLE rate ADD COLUMN overtime_weekly_minutes INTEGER CHECK (overtime_weekly_minutes IS NULL OR overtime_weekly_minutes >= 0);
+ALTER TABLE rate ADD COLUMN overtime_percent INTEGER NOT NULL DEFAULT 150 CHECK (overtime_percent >= 100);

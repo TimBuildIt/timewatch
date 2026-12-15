@@ -7,7 +7,12 @@ CREATE TABLE rate (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
-    pending_sync INTEGER NOT NULL DEFAULT 1
+    pending_sync INTEGER NOT NULL DEFAULT 1,
+    -- Overtime (schema v3): time past these thresholds is paid at overtime_percent of the rate.
+    -- NULL thresholds mean no overtime of that kind. Counted per rate, per day and per week.
+    overtime_daily_minutes INTEGER CHECK (overtime_daily_minutes IS NULL OR overtime_daily_minutes >= 0),
+    overtime_weekly_minutes INTEGER CHECK (overtime_weekly_minutes IS NULL OR overtime_weekly_minutes >= 0),
+    overtime_percent INTEGER NOT NULL DEFAULT 150 CHECK (overtime_percent >= 100)
 );
 
 -- Includes deleted rows so old entries can still show their names.
@@ -18,11 +23,14 @@ selectById:
 SELECT * FROM rate WHERE id = ?;
 
 insert:
-INSERT INTO rate (id, account_id, name, hourly_cents, created_at, updated_at, deleted_at, pending_sync)
-VALUES (?, ?, ?, ?, ?, ?, NULL, 1);
+INSERT INTO rate (id, account_id, name, hourly_cents, overtime_daily_minutes, overtime_weekly_minutes, overtime_percent,
+    created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1);
 
 update:
-UPDATE rate SET name = :name, hourly_cents = :hourlyCents, updated_at = :updatedAt, pending_sync = 1
+UPDATE rate SET name = :name, hourly_cents = :hourlyCents,
+    overtime_daily_minutes = :overtimeDailyMinutes, overtime_weekly_minutes = :overtimeWeeklyMinutes,
+    overtime_percent = :overtimePercent, updated_at = :updatedAt, pending_sync = 1
 WHERE id = :id;
 
 softDelete:

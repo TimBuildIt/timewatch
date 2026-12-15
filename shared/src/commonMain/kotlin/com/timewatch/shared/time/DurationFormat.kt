@@ -21,3 +21,9 @@ fun Duration.formatDecimalHours(): String {
     val hundredths = (inWholeSeconds.coerceAtLeast(0) * 100 + 1800) / 3600
     return "${hundredths / 100}.${(hundredths % 100).pad2()}"
 }
+
+/** "12h 33m", "45m" — truncated to whole minutes. */
+fun Duration.formatHoursMinutes(): String {
+    val minutes = inWholeMinutes.coerceAtLeast(0)
+    return if (minutes < 60) "${minutes}m" else "${minutes / 60}h ${(minutes % 60).pad2()}m"
+}

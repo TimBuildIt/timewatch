@@ -1,5 +1,8 @@
 package com.timewatch.app.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
@@ -12,7 +15,11 @@ import java.time.format.FormatStyle
 
 /** Locale-aware display formatting. Storage and calculations never use these strings. */
 object Fmt {
-    private val timeFormat = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+    /** 24-hour clock; set from the 12/24-hour setting. Compose state, so screens update when it changes. */
+    var hour24: Boolean by mutableStateOf(false)
+
+    private val time24 = DateTimeFormatter.ofPattern("HH:mm")
+    private val time12 = DateTimeFormatter.ofPattern("h:mm a")
     private val dayLong = DateTimeFormatter.ofPattern("EEEE, MMM d")
     private val dayShort = DateTimeFormatter.ofPattern("EEE, MMM d")
     private val dateMedium = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
@@ -21,7 +28,7 @@ object Fmt {
     private val weekday = DateTimeFormatter.ofPattern("EEE")
     private val monthDay = DateTimeFormatter.ofPattern("M/d")
 
-    fun time(t: LocalTime): String = timeFormat.format(t.toJavaLocalTime())
+    fun time(t: LocalTime): String = (if (hour24) time24 else time12).format(t.toJavaLocalTime())
     fun time(i: Instant, tz: TimeZone): String = time(i.toLocalDateTime(tz).time)
     fun dayLong(d: LocalDate): String = dayLong.format(d.toJavaLocalDate())
     fun dayShort(d: LocalDate): String = dayShort.format(d.toJavaLocalDate())

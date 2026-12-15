@@ -4,12 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.ui.graphics.Color
+import com.timewatch.shared.model.BillingStatus
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.padding
 import com.timewatch.app.ui.CatalogViewModel
 import com.timewatch.app.ui.EntriesViewModel
 import com.timewatch.app.ui.Fmt
@@ -69,10 +74,13 @@ fun EntryEditor(
     var end by remember { mutableStateOf(initialEnd) }
     var note by remember { mutableStateOf(existing?.note ?: "") }
     var work by remember { mutableStateOf(existing?.work ?: newWork) }
+    var status by remember { mutableStateOf(existing?.billingStatus ?: BillingStatus.Unbilled) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 16.dp),
         title = { Text(if (existing == null) "Add entry" else "Edit entry") },
         text = {
             Column(
@@ -93,11 +101,22 @@ fun EntryEditor(
                     label = { Text("Note") },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    BillingStatus.entries.forEachIndexed { i, s ->
+                        SegmentedButton(
+                            selected = s == status,
+                            onClick = { status = s },
+                            shape = SegmentedButtonDefaults.itemShape(i, BillingStatus.entries.size, MaterialTheme.shapes.small),
+                            colors = SegmentedButtonDefaults.colors(activeContainerColor = s.color(), activeContentColor = Color.Black),
+                            icon = {},
+                        ) { Text(if (s == BillingStatus.Unbilled) "Unbilled" else s.label, maxLines = 1) }
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                vm.save(existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, onSaved = onClose)
+                vm.save(existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, status, onSaved = onClose)
             }) { Text("Save") }
         },
         dismissButton = {
@@ -130,17 +149,8 @@ fun EntryEditor(
 
 @Composable
 private fun DateTimeRow(label: String, value: LocalDateTime, onChange: (LocalDateTime) -> Unit) {
-    var pickDate by remember { mutableStateOf(false) }
-    var pickTime by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, modifier = Modifier.width(40.dp))
-        OutlinedButton(onClick = { pickDate = true }, shape = MaterialTheme.shapes.small) { Text(Fmt.dayShort(value.date)) }
-        OutlinedButton(onClick = { pickTime = true }, shape = MaterialTheme.shapes.small) { Text(Fmt.time(value.time)) }
-    }
-    if (pickDate) {
-        DatePickerDialogFor(value.date, onPick = { onChange(LocalDateTime(it, value.time)) }, onDismiss = { pickDate = false })
-    }
-    if (pickTime) {
-        TimePickerDialogFor(label, value.time, onPick = { onChange(LocalDateTime(value.date, it)) }, onDismiss = { pickTime = false })
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        DateBox("$label date", value.date, { onChange(LocalDateTime(it, value.time)) }, Modifier.weight(1.3f))
+        TimeBox("$label time", value.time, { onChange(LocalDateTime(value.date, it)) }, Modifier.weight(1f))
     }
 }

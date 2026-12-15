@@ -8,6 +8,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import android.text.format.DateFormat
+import com.timewatch.app.ui.Fmt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.timewatch.app.ui.MainScreen
 import com.timewatch.app.ui.theme.TimewatchTheme
@@ -21,6 +24,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by container.settings.settings.collectAsStateWithLifecycle()
             val dark = isDarkTheme(settings)
+            val context = LocalContext.current
+            Fmt.hour24 = when (settings.clock) {
+                ClockFormat.System -> DateFormat.is24HourFormat(context)
+                ClockFormat.H12 -> false
+                ClockFormat.H24 -> true
+            }
             // Status/navigation bar icons follow the app's theme, not just the phone's.
             DisposableEffect(dark) {
                 enableEdgeToEdge(

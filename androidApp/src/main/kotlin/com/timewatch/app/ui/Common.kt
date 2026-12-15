@@ -12,6 +12,7 @@ import com.timewatch.app.AppContainer
 import com.timewatch.app.TimewatchApp
 import com.timewatch.shared.data.TimeTrackingException
 import com.timewatch.shared.model.TimeEntry
+import com.timewatch.shared.pay.Timesheet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -46,10 +47,16 @@ fun rememberNow(period: Duration = 30.seconds): State<Instant> =
 
 val LocalDateSaver = Saver<LocalDate, String>(save = { it.toString() }, restore = { LocalDate.parse(it) })
 
-/** A row in an entry list: the entry plus durations computed at a point in time. */
-data class EntryItem(val entry: TimeEntry, val worked: Duration, val breaks: Duration) {
+/** A row in an entry list: the entry plus durations and amount computed at a point in time. */
+data class EntryItem(val entry: TimeEntry, val worked: Duration, val breaks: Duration, val amountCents: Long?) {
     companion object {
-        fun of(entry: TimeEntry, now: Instant) = EntryItem(entry, entry.worked(now), entry.paused(now))
+        /** [timesheet] supplies the amount including overtime. */
+        fun of(entry: TimeEntry, timesheet: Timesheet) = EntryItem(
+            entry,
+            entry.worked(timesheet.now),
+            entry.paused(timesheet.now),
+            timesheet.entryAmount(entry.id),
+        )
     }
 }
 

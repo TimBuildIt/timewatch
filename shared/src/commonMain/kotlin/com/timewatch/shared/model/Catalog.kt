@@ -12,13 +12,33 @@ data class Project(
     val deleted: Boolean,
 )
 
-data class Task(val id: String, val name: String, val deleted: Boolean)
+/** A piece of work inside a project. [projectId] is null only for tasks from before tasks belonged to projects. */
+data class Task(val id: String, val projectId: String?, val name: String, val deleted: Boolean)
 
-data class Rate(val id: String, val name: String, val hourlyCents: Long, val deleted: Boolean) {
-    /** "Standard · $75.00/h", or just "$75.00/h" for an unnamed rate. */
+/**
+ * Overtime rule of a [Rate]: worked time past [dailyMinutes] in a day or [weeklyMinutes] in a week
+ * (counting only time on that rate) is paid at [percent] of the rate. Null thresholds are off.
+ */
+data class Overtime(val dailyMinutes: Int?, val weeklyMinutes: Int?, val percent: Int = 150) {
+    val isConfigured: Boolean get() = dailyMinutes != null || weeklyMinutes != null
+
+    companion object {
+        val NONE = Overtime(null, null)
+    }
+}
+
+data class Rate(
+    val id: String,
+    val name: String,
+    val hourlyCents: Long,
+    val deleted: Boolean,
+    val overtime: Overtime = Overtime.NONE,
+) {
+    /** "Standard · $75.00/h", or just "$75.00/h" for an unnamed rate. "+OT" when overtime is set. */
     fun label(currency: String): String {
         val amount = "${formatMoney(hourlyCents, currency)}/h"
-        return if (name.isBlank()) amount else "$name · $amount"
+        val base = if (name.isBlank()) amount else "$name · $amount"
+        return if (overtime.isConfigured) "$base +OT" else base
     }
 }
 
@@ -51,6 +71,10 @@ data class Catalog(
     fun projectsFor(clientId: String?): List<Project> =
         if (clientId == null) activeProjects else activeProjects.filter { it.clientId == clientId }
 
+    /** Active tasks of [projectId], plus tasks from before tasks belonged to projects. */
+    fun tasksFor(projectId: String?): List<Task> =
+        activeTasks.filter { it.projectId == null || it.projectId == projectId }
+
     /** "Acme · Kitchen remodel · Framing" — only the parts that are set. */
     fun describe(selection: WorkSelection): String =
         listOfNotNull(
@@ -78,18 +102,30 @@ data class WorkSelection(
         return copy(
             clientId = id,
             projectId = if (keepProject) projectId else null,
+            taskId = if (keepProject) taskId else catalog.task(taskId)?.takeIf { it.projectId == null }?.id,
             rateId = defaultRate ?: rateId,
         )
     }
 
     fun withProject(id: String?, catalog: Catalog): WorkSelection {
-        val project = catalog.project(id) ?: return copy(projectId = null)
+        val keepTask = catalog.task(taskId)?.let { it.projectId == null || it.projectId == id } == true
+        val project = catalog.project(id) ?: return copy(projectId = null, taskId = if (keepTask) taskId else null)
         val clientId = project.clientId ?: clientId
         val defaultRate = project.defaultRateId ?: catalog.client(clientId)?.defaultRateId
-        return copy(clientId = clientId, projectId = project.id, rateId = defaultRate ?: rateId)
+        return copy(
+            clientId = clientId,
+            projectId = project.id,
+            taskId = if (keepTask) taskId else null,
+            rateId = defaultRate ?: rateId,
+        )
     }
 
-    fun withTask(id: String?): WorkSelection = copy(taskId = id)
+    /** Picking a task that belongs to a project also picks that project (and its client). */
+    fun withTask(id: String?, catalog: Catalog): WorkSelection {
+        val owner = catalog.task(id)?.projectId
+        val base = if (owner != null && owner != projectId) withProject(owner, catalog) else this
+        return base.copy(taskId = id)
+    }
 
     fun withRate(id: String?): WorkSelection = copy(rateId = id)
 

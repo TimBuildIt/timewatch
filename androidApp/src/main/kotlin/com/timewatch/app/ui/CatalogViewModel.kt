@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.timewatch.app.AppContainer
 import com.timewatch.shared.model.Catalog
+import com.timewatch.shared.model.Overtime
 import com.timewatch.shared.money.RateInput
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +25,7 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     fun updateClient(id: String, name: String, defaultRateId: String?, onDone: () -> Unit = {}) =
         run({ repo.updateClient(accountId, id, name, defaultRateId) }, { onDone() })
 
-    fun deleteClient(id: String) = run({ repo.deleteClient(id) }, {})
+    fun deleteClient(id: String) = run({ repo.deleteClient(accountId, id) }, {})
 
     fun addProject(name: String, clientId: String?, defaultRateId: String? = null, onAdded: (String) -> Unit = {}) =
         run({ repo.addProject(accountId, name, clientId, defaultRateId) }, onAdded)
@@ -34,18 +35,19 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
 
     fun deleteProject(id: String) = run({ repo.deleteProject(id) }, {})
 
-    fun addTask(name: String, onAdded: (String) -> Unit = {}) = run({ repo.addTask(accountId, name) }, onAdded)
+    fun addTask(name: String, projectId: String?, onAdded: (String) -> Unit = {}) =
+        run({ repo.addTask(accountId, name, projectId) }, onAdded)
 
-    fun updateTask(id: String, name: String, onDone: () -> Unit = {}) =
-        run({ repo.updateTask(accountId, id, name) }, { onDone() })
+    fun updateTask(id: String, name: String, projectId: String?, onDone: () -> Unit = {}) =
+        run({ repo.updateTask(accountId, id, name, projectId) }, { onDone() })
 
     fun deleteTask(id: String) = run({ repo.deleteTask(id) }, {})
 
-    fun addRate(input: RateInput, onAdded: (String) -> Unit = {}) =
-        run({ repo.addRate(accountId, input.name, input.hourlyCents) }, onAdded)
+    fun addRate(input: RateInput, overtime: Overtime = Overtime.NONE, onAdded: (String) -> Unit = {}) =
+        run({ repo.addRate(accountId, input.name, input.hourlyCents, overtime) }, onAdded)
 
-    fun updateRate(id: String, input: RateInput, onDone: () -> Unit = {}) =
-        run({ repo.updateRate(id, input.name, input.hourlyCents) }, { onDone() })
+    fun updateRate(id: String, input: RateInput, overtime: Overtime, onDone: () -> Unit = {}) =
+        run({ repo.updateRate(id, input.name, input.hourlyCents, overtime) }, { onDone() })
 
     fun deleteRate(id: String) = run({ repo.deleteRate(id) }, {})
 

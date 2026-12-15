@@ -53,3 +53,41 @@ Android SharedPreferences (`SettingsStore`), not in the synced database.
 `SquareShapes` (2 dp corners) is the Material theme's shape scale. Buttons, the FAB and segmented
 buttons are given `shapes.small` explicitly because Material defaults them to pills. The bottom bar
 is a small custom composable because `NavigationBar` forces a pill-shaped indicator.
+
+## 10. Project tasks, overtime and billing status (schema v3, app 0.3.0)
+
+Migration `2.sqm` only adds columns, so existing data is kept:
+
+- `task.project_id`: a task now belongs to one project. Older tasks keep `NULL` and show as "Tasks for all projects". Picking a task also picks its project. Deleting a project or client soft-deletes its tasks.
+- `rate.overtime_daily_minutes`, `rate.overtime_weekly_minutes`, `rate.overtime_percent`: optional overtime per rate. Either limit can be left empty. The percent defaults to 150.
+- `time_entry.billing_status`: `unbilled`, `invoiced` or `paid`. The Invoices tab marks the shown entries in bulk, and the entry editor changes one entry.
+
+Overtime is calculated when totals are shown; it is not stored. Changing a rate's overtime rules therefore also changes totals for past work. The hourly amount stays snapshotted on each entry.
+
+## 11. Timesheet: one place for worked time and money
+
+`shared/pay/Timesheet` turns entries into per-day pieces and works out:
+
+- worked time, overtime and amounts
+- daily and weekly overtime, counted per rate
+- amounts rounded once per piece
+
+Home, Records, Statistics and Invoices all use it, so their totals match. Weekly overtime needs the whole week, so callers load entries from the start of the week.
+
+Two settings change how days are counted (`Periods`):
+
+- **Start day at:** work before this time counts toward the previous day. This helps with night shifts.
+- **Day split:** time is either split at the day boundary or kept on the day the timer started.
+
+The week can start on any weekday.
+
+## 12. Backup and restore
+
+- **Export** copies the SQLite file to a place the user picks. It checkpoints the WAL first.
+- **Import:**
+  1. The chosen file is copied into the app and checked: SQLite header, required tables, and a schema version this app knows.
+  2. The current database is saved to `files/backups/before-import-<time>.db`.
+  3. The database is closed and the new file is moved into place.
+  4. The app restarts, and older backups are migrated on open.
+
+  If any check fails, nothing is replaced.

@@ -51,10 +51,14 @@ fun WorkSelectors(
         }, {
             PickerField(
                 label = "Task (optional)",
-                options = catalog.activeTasks.map { PickerOption(it.id, it.name) },
+                options = catalog.tasksFor(work.projectId).map { PickerOption(it.id, it.name) },
                 selectedLabel = catalog.task(work.taskId)?.name,
-                onSelect = { onChange(work.withTask(it)) },
-                onAdd = { name -> catalogVm.addTask(name) { id -> onChange(work.withTask(id)) } },
+                onSelect = { onChange(work.withTask(it, catalog)) },
+                onAdd = { name ->
+                    work.projectId?.let { project -> catalogVm.addTask(name, project) { id -> onChange(work.copy(taskId = id)) } }
+                },
+                addLabel = { text -> if (work.projectId == null) null else "Add \"$text\"" },
+                addHint = "Pick a project first to add tasks",
                 modifier = it,
             )
         }, {

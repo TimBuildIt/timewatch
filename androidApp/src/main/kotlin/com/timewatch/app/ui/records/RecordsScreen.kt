@@ -1,5 +1,6 @@
 package com.timewatch.app.ui.records
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -16,11 +18,12 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -45,16 +48,17 @@ import com.timewatch.app.ui.EntryItem
 import com.timewatch.app.ui.Fmt
 import com.timewatch.app.ui.LocalDateSaver
 import com.timewatch.app.ui.appViewModel
+import com.timewatch.app.ui.components.DateRangeDialog
 import com.timewatch.app.ui.components.EditTarget
 import com.timewatch.app.ui.components.EntryEditor
 import com.timewatch.app.ui.components.EntryRow
 import com.timewatch.app.ui.components.FilterMenuChip
+import com.timewatch.app.ui.components.MultiFilterChip
 import com.timewatch.app.ui.components.PickerOption
 import com.timewatch.app.ui.rememberNow
+import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.TimeEntry
-import com.timewatch.shared.model.dailyTotals
-import com.timewatch.shared.model.totalAmount
-import com.timewatch.shared.model.totalWorked
+import com.timewatch.shared.model.WorkSelection
 import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.time.formatDecimalHours
 import com.timewatch.shared.time.formatHm
@@ -79,7 +83,7 @@ fun RecordsScreen() {
     val catalogVm = appViewModel { CatalogViewModel(it) }
     val catalog by catalogVm.catalog.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
-    val periods = remember(settings.firstDayOfWeek) { vm.periods }
+    val periods = remember(settings) { vm.periods }
     val now by rememberNow()
     val today = periods.dateOf(now)
 
@@ -87,11 +91,13 @@ fun RecordsScreen() {
     var anchor by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(today) }
     var selStart by rememberSaveable { mutableStateOf<String?>(null) }
     var selEnd by rememberSaveable { mutableStateOf<String?>(null) }
-    var clientFilter by rememberSaveable { mutableStateOf<String?>(null) }
-    var projectFilter by rememberSaveable { mutableStateOf<String?>(null) }
-    var taskFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var clientFilter by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var projectFilter by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var taskFilter by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var statusFilter by rememberSaveable { mutableStateOf(listOf<String>()) }
     var sort by rememberSaveable { mutableStateOf(SortOrder.Newest) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
+    var pickRange by remember { mutableStateOf(false) }
 
     val selection: ClosedRange<LocalDate>? = selStart?.let { s -> LocalDate.parse(s)..LocalDate.parse(selEnd ?: s) }
 
@@ -101,57 +107,63 @@ fun RecordsScreen() {
         CalendarMode.Month -> periods.monthStart(anchor).let { it to it.plus(1, DateTimeUnit.MONTH) }
         CalendarMode.Year -> LocalDate(anchor.year, 1, 1) to LocalDate(anchor.year + 1, 1, 1)
     }
-    val loadFrom = minOf(visibleFrom, selection?.start ?: visibleFrom)
+    // Load from the start of the week so weekly overtime is counted correctly.
+    val loadFrom = periods.weekStart(minOf(visibleFrom, selection?.start ?: visibleFrom))
     val loadTo = maxOf(visibleTo, selection?.endInclusive?.plus(1, DateTimeUnit.DAY) ?: visibleTo)
     val loadRange = remember(loadFrom, loadTo, periods) { periods.dates(loadFrom, loadTo) }
     val entries by remember(loadRange) { vm.observe(loadRange) }.collectAsStateWithLifecycle(emptyList())
+    val sheet = remember(entries, now, catalog, periods) { vm.timesheet(entries, now, catalog) }
 
-    val filtered = remember(entries, clientFilter, projectFilter, taskFilter) {
-        entries.filter {
-            (clientFilter == null || it.work.clientId == clientFilter) &&
-                (projectFilter == null || it.work.projectId == projectFilter) &&
-                (taskFilter == null || it.work.taskId == taskFilter)
-        }
+    val matches: (TimeEntry) -> Boolean = { e ->
+        (clientFilter.isEmpty() || e.work.clientId in clientFilter) &&
+            (projectFilter.isEmpty() || e.work.projectId in projectFilter) &&
+            (taskFilter.isEmpty() || e.work.taskId in taskFilter) &&
+            (statusFilter.isEmpty() || e.billingStatus.name in statusFilter)
     }
-    val daily = remember(filtered, now, periods) { filtered.dailyTotals(periods, now) }
+    val daily = remember(sheet, clientFilter, projectFilter, taskFilter, statusFilter) { sheet.daily(matches) }
 
     val listFrom = selection?.start ?: visibleFrom
     val listToExclusive = selection?.endInclusive?.plus(1, DateTimeUnit.DAY) ?: visibleTo
-    val listRange = periods.dates(listFrom, listToExclusive)
-    val listed = filtered.filter { it.span(now).intersect(listRange) != null }
-    val total = listed.totalWorked(listRange, now)
-    val amount = listed.totalAmount(listRange, now)
+    val listed = sheet.entries(listFrom, listToExclusive, matches)
+    val total = sheet.worked(listFrom, listToExclusive, matches)
+    val amount = sheet.amount(listFrom, listToExclusive, matches)
+    fun workedInList(e: TimeEntry) = sheet.entryWorked(e.id, listFrom, listToExclusive)
 
     val sections: List<Section> = when (sort) {
         SortOrder.Newest, SortOrder.Oldest -> {
-            val byDay = listed.groupBy { periods.dateOf(it.start) }
+            val byDay = listed.groupBy { periods.dateOf(it.start).coerceAtLeast(listFrom) }
             val days = if (sort == SortOrder.Newest) byDay.keys.sortedDescending() else byDay.keys.sorted()
             days.map { d ->
                 val list = byDay.getValue(d).sortedBy { it.start }.let { if (sort == SortOrder.Newest) it.reversed() else it }
                 Section("d$d", Fmt.dayLong(d), daily[d] ?: Duration.ZERO, list)
             }
         }
-        SortOrder.Longest -> listOf(Section("all", null, total, listed.sortedByDescending { it.workedWithin(listRange, now) }))
+        SortOrder.Longest -> listOf(Section("all", null, total, listed.sortedByDescending { workedInList(it) }))
         SortOrder.ByClient -> listed.groupBy { it.work.clientId }
             .map { (clientId, list) ->
                 Section(
                     "c$clientId",
                     catalog.client(clientId)?.name ?: "No client",
-                    list.totalWorked(listRange, now),
+                    list.fold(Duration.ZERO) { t, e -> t + workedInList(e) },
                     list.sortedByDescending { it.start },
                 )
             }
             .sortedBy { it.title?.lowercase() }
     }
 
+    fun select(from: LocalDate?, to: LocalDate?) {
+        selStart = from?.toString()
+        selEnd = to?.toString()
+    }
+
+    // Tap a day to select it, another day to make a range; the next tap clears the selection.
     fun tap(d: LocalDate) {
-        val s = selStart?.let(LocalDate::parse)
-        val e = selEnd?.let(LocalDate::parse)
+        val s = selection?.start
+        val e = selection?.endInclusive
         when {
-            s == null -> { selStart = d.toString(); selEnd = d.toString() }
-            s == e && d == s -> { selStart = null; selEnd = null }
-            s == e -> { selStart = minOf(s, d).toString(); selEnd = maxOf(s, d).toString() }
-            else -> { selStart = d.toString(); selEnd = d.toString() }
+            s == null -> select(d, d)
+            s == e && d != s -> select(minOf(s, d), maxOf(s, d))
+            else -> select(null, null)
         }
     }
 
@@ -170,6 +182,14 @@ fun RecordsScreen() {
         CalendarMode.Month -> Fmt.monthYear(visibleFrom)
         CalendarMode.Year -> visibleFrom.year.toString()
     }
+
+    // Options for the filters narrow down as clients / projects are picked.
+    val projectOptions = catalog.activeProjects
+        .filter { clientFilter.isEmpty() || it.clientId in clientFilter }
+        .map { p -> PickerOption(p.id, catalog.client(p.clientId)?.let { "${p.name} · ${it.name}" } ?: p.name) }
+    val taskOptions = catalog.activeTasks
+        .filter { t -> (projectFilter.isEmpty() || t.projectId == null || t.projectId in projectFilter) && (t.projectId == null || projectOptions.any { it.id == t.projectId }) }
+        .map { t -> PickerOption(t.id, catalog.project(t.projectId)?.let { "${t.name} · ${it.name}" } ?: t.name) }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
@@ -208,31 +228,37 @@ fun RecordsScreen() {
             }
             item {
                 Text(
-                    if (selection == null) "Tap a day to select it, then another day to select a range." else "Tap a day to start a new selection.",
+                    when {
+                        selection == null -> "Tap a day to select it, then another day for a range."
+                        selection.start == selection.endInclusive -> "Tap another day for a range, or the same day to clear."
+                        else -> "Tap any day to clear the selection."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             }
+            // Row 1: date range (tap to pick it by hand) and sort.
             item {
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (selection != null) {
-                        InputChip(
-                            selected = true,
-                            onClick = { selStart = null; selEnd = null },
-                            label = { Text(rangeLabel(selection)) },
-                            trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Clear selection") },
-                        )
-                    }
-                    FilterMenuChip("Client", catalog.activeClients.map { PickerOption(it.id, it.name) }, clientFilter, {
-                        clientFilter = it
-                        if (it != null && catalog.project(projectFilter)?.clientId != it) projectFilter = null
-                    })
-                    FilterMenuChip("Project", catalog.projectsFor(clientFilter).map { PickerOption(it.id, it.name) }, projectFilter, { projectFilter = it })
-                    FilterMenuChip("Task", catalog.activeTasks.map { PickerOption(it.id, it.name) }, taskFilter, { taskFilter = it })
+                    FilterChip(
+                        selected = selection != null,
+                        onClick = { pickRange = true },
+                        leadingIcon = { Icon(Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        label = { Text(rangeLabel(listFrom..listToExclusive.minus(1, DateTimeUnit.DAY)), maxLines = 1) },
+                        trailingIcon = if (selection != null) ({
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Clear selection",
+                                modifier = Modifier.size(18.dp).clickable { select(null, null) },
+                            )
+                        }) else null,
+                        modifier = Modifier.weight(1f),
+                    )
                     FilterMenuChip(
                         "Sort",
                         SortOrder.entries.map { PickerOption(it.name, it.label) },
@@ -242,10 +268,26 @@ fun RecordsScreen() {
                     )
                 }
             }
+            // Row 2: filters (any number of each).
+            item {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MultiFilterChip("Client", catalog.activeClients.map { PickerOption(it.id, it.name) }, clientFilter) { picked ->
+                        clientFilter = picked
+                        val validProjects = catalog.activeProjects.filter { picked.isEmpty() || it.clientId in picked }.map { it.id }
+                        projectFilter = projectFilter.filter { it in validProjects }
+                    }
+                    MultiFilterChip("Project", projectOptions, projectFilter) { projectFilter = it }
+                    MultiFilterChip("Task", taskOptions, taskFilter) { taskFilter = it }
+                    MultiFilterChip("Status", BillingStatus.entries.map { PickerOption(it.name, it.label) }, statusFilter) { statusFilter = it }
+                }
+            }
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "${rangeLabel(listFrom..listToExclusive.minus(1, DateTimeUnit.DAY))} · ${listed.size} ${if (listed.size == 1) "entry" else "entries"}",
+                        "${listed.size} ${if (listed.size == 1) "entry" else "entries"}",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
@@ -273,7 +315,7 @@ fun RecordsScreen() {
                     item(key = "h-${section.key}") {
                         HorizontalDivider()
                         Row(
-                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 24.dp, top = 12.dp, bottom = 4.dp),
+                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(section.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -283,13 +325,14 @@ fun RecordsScreen() {
                 }
                 items(section.entries, key = { "${section.key}-${it.id}" }) { entry ->
                     EntryRow(
-                        EntryItem.of(entry, now),
+                        EntryItem.of(entry, sheet),
                         periods.timeZone,
                         catalog,
                         settings.currency,
                         showDate = sort == SortOrder.Longest || sort == SortOrder.ByClient,
                         onClick = { editing = EditTarget.Existing(entry) },
                     )
+                    HorizontalDivider(Modifier.padding(start = 5.dp), color = MaterialTheme.colorScheme.surfaceVariant)
                 }
             }
         }
@@ -301,15 +344,27 @@ fun RecordsScreen() {
         ) { Icon(Icons.Filled.Add, contentDescription = "Add entry") }
     }
 
+    if (pickRange) {
+        DateRangeDialog(
+            initialFrom = listFrom,
+            initialTo = listToExclusive.minus(1, DateTimeUnit.DAY),
+            onPick = { from, to ->
+                select(from, to)
+                anchor = from
+            },
+            onDismiss = { pickRange = false },
+        )
+    }
+
     editing?.let {
         EntryEditor(
             it, vm, catalogVm, catalog, settings.currency, periods.timeZone,
             onClose = { editing = null },
-            newWork = com.timewatch.shared.model.WorkSelection(clientFilter, projectFilter, taskFilter),
+            newWork = WorkSelection(clientFilter.singleOrNull(), projectFilter.singleOrNull(), taskFilter.singleOrNull()),
         )
     }
 }
 
 private fun rangeLabel(range: ClosedRange<LocalDate>): String =
     if (range.start == range.endInclusive) Fmt.dayShort(range.start)
-    else "${Fmt.dayShort(range.start)} – ${Fmt.dayShort(range.endInclusive)}"
+    else "${Fmt.monthDay(range.start)} – ${Fmt.monthDay(range.endInclusive)}"

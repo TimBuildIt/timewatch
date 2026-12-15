@@ -5,7 +5,7 @@ import android.content.Context
 import com.timewatch.shared.data.AccountRepository
 import com.timewatch.shared.data.CatalogRepository
 import com.timewatch.shared.data.TimeEntryRepository
-import com.timewatch.shared.data.createTimewatchDatabase
+import com.timewatch.shared.data.LocalDatabase
 import com.timewatch.shared.time.Periods
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -25,23 +25,32 @@ class TimewatchApp : Application() {
 
 /** Manual dependency wiring. Small enough that a DI framework isn't worth it yet. */
 class AppContainer(context: Context) {
-    private val database = createTimewatchDatabase(context)
+    /** Kept so backups can snapshot and replace the database file. */
+    val localDatabase = LocalDatabase(context, DATABASE_NAME)
+    private val database = localDatabase.db
     val settings = SettingsStore(context)
     val accounts = AccountRepository(database)
     val timeEntries = TimeEntryRepository(database, ioContext = Dispatchers.IO)
     val catalog = CatalogRepository(database, ioContext = Dispatchers.IO)
+    val backup = DatabaseBackup(context, this)
 
     /** The account all entries are recorded under until multiple company servers are supported. */
     val accountId: String by lazy { accounts.ensureDefaultAccount().id }
 
-    /** Re-read every time so time-zone and week-start changes are picked up. */
+    /** Re-read every time so time-zone, week-start and day-start changes are picked up. */
     val periods: Periods
-        get() = Periods(TimeZone.currentSystemDefault(), settings.settings.value.firstDayOfWeek)
+        get() = settings.settings.value.let {
+            Periods(TimeZone.currentSystemDefault(), it.firstDayOfWeek, it.dayStart, it.daySplit)
+        }
 
     /** Short user-facing messages (errors, confirmations) shown as snackbars. */
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val messages: SharedFlow<String> = _messages
     fun showMessage(text: String) {
         _messages.tryEmit(text)
+    }
+
+    companion object {
+        const val DATABASE_NAME = "timewatch.db"
     }
 }

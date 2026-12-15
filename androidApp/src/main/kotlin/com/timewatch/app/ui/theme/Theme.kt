@@ -19,13 +19,13 @@ import com.timewatch.app.DarkMode
 
 // Saturated colors (no pastels) for buttons and highlighted containers.
 private val Light = lightColorScheme(
-    primary = Color(0xFF1565C0),
+    primary = Color(0xFF2E7D32),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF1E88E5),
+    primaryContainer = Color(0xFF43A047),
     onPrimaryContainer = Color.White,
-    secondary = Color(0xFF00897B),
+    secondary = Color(0xFF1565C0),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFF00ACC1),
+    secondaryContainer = Color(0xFF388E3C),
     onSecondaryContainer = Color.White,
     tertiary = Color(0xFFEF6C00),
     onTertiary = Color.White,
@@ -36,13 +36,13 @@ private val Light = lightColorScheme(
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFF42A5F5),
-    onPrimary = Color(0xFF00213F),
-    primaryContainer = Color(0xFF1565C0),
+    primary = Color(0xFF66BB6A),
+    onPrimary = Color(0xFF00390A),
+    primaryContainer = Color(0xFF2E7D32),
     onPrimaryContainer = Color.White,
-    secondary = Color(0xFF26C6DA),
-    onSecondary = Color(0xFF00363D),
-    secondaryContainer = Color(0xFF00838F),
+    secondary = Color(0xFF42A5F5),
+    onSecondary = Color(0xFF00213F),
+    secondaryContainer = Color(0xFF2E7D32),
     onSecondaryContainer = Color.White,
     tertiary = Color(0xFFFFA726),
     onTertiary = Color(0xFF3E2000),
@@ -51,6 +51,13 @@ private val Dark = darkColorScheme(
     error = Color(0xFFEF5350),
     onError = Color.White,
 )
+
+/** Left-edge colors of entry rows: red = not invoiced, yellow = invoiced, green = paid. */
+object StatusColors {
+    val Unbilled = Color(0xFFE53935)
+    val Invoiced = Color(0xFFFDD835)
+    val Paid = Color(0xFF43A047)
+}
 
 /** Squared-off look: corners are 0–2 dp instead of Material's rounded defaults. */
 val SquareShapes = Shapes(

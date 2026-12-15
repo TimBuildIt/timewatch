@@ -1,11 +1,7 @@
 package com.timewatch.shared.model
 
-import com.timewatch.shared.time.Periods
 import com.timewatch.shared.time.TimeRange
-import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.Instant
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.plus
 import kotlin.time.Duration
 
 /** A break inside a [TimeEntry]. [end] is null while the break is in progress. */
@@ -33,6 +29,7 @@ data class TimeEntry(
     val pauses: List<Pause>,
     val work: WorkSelection = WorkSelection.NONE,
     val hourlyRateCents: Long? = null,
+    val billingStatus: BillingStatus = BillingStatus.Unbilled,
 ) {
     val isRunning: Boolean get() = end == null
     val activePause: Pause? get() = pauses.firstOrNull { it.isActive }
@@ -75,21 +72,14 @@ fun amountFor(worked: Duration, hourlyCents: Long): Long = (worked.inWholeSecond
 fun List<TimeEntry>.totalWorked(range: TimeRange, now: Instant): Duration =
     fold(Duration.ZERO) { total, entry -> total + entry.workedWithin(range, now) }
 
-/** Sum of billable amounts inside [range]; null when none of the entries has a rate. */
-fun List<TimeEntry>.totalAmount(range: TimeRange, now: Instant): Long? =
-    mapNotNull { it.amountWithin(range, now) }.takeIf { it.isNotEmpty() }?.sum()
 
-/** Worked time per local date. Runs in O(entries × days spanned), not O(entries × days in range). */
-fun List<TimeEntry>.dailyTotals(periods: Periods, now: Instant): Map<LocalDate, Duration> {
-    val totals = HashMap<LocalDate, Duration>()
-    for (entry in this) {
-        var day = periods.dateOf(entry.start)
-        val last = periods.dateOf(entry.end ?: now)
-        while (day <= last) {
-            val worked = entry.workedWithin(periods.day(day), now)
-            if (worked > Duration.ZERO) totals[day] = (totals[day] ?: Duration.ZERO) + worked
-            day = day.plus(1, DateTimeUnit.DAY)
-        }
+/** Invoicing state of an entry. Stored as [dbValue] in time_entry.billing_status. */
+enum class BillingStatus(val dbValue: String, val label: String) {
+    Unbilled("unbilled", "Not invoiced"),
+    Invoiced("invoiced", "Invoiced"),
+    Paid("paid", "Paid");
+
+    companion object {
+        fun fromDb(value: String): BillingStatus = entries.firstOrNull { it.dbValue == value } ?: Unbilled
     }
-    return totals
 }

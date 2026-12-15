@@ -1,16 +1,13 @@
 package com.timewatch.shared.report
 
+import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.TimeEntry
-import com.timewatch.shared.model.dailyTotals
-import com.timewatch.shared.model.totalAmount
-import com.timewatch.shared.model.totalWorked
 import com.timewatch.shared.money.formatMoney
-import com.timewatch.shared.time.Periods
+import com.timewatch.shared.pay.Timesheet
 import com.timewatch.shared.time.formatDecimalHours
 import com.timewatch.shared.time.formatHm
 import kotlinx.datetime.DateTimeUnit
-import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
@@ -19,6 +16,8 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Duration
 
 data class ReportRow(
+    val entryId: String,
+    /** Working day the entry belongs to. */
     val date: LocalDate,
     val start: LocalDateTime,
     /** Null while the entry is still running. */
@@ -28,9 +27,11 @@ data class ReportRow(
     val task: String,
     val breaks: Duration,
     val worked: Duration,
+    val overtime: Duration,
     val hourlyRateCents: Long?,
     val amountCents: Long?,
     val note: String,
+    val billingStatus: BillingStatus,
 )
 
 data class DayTotal(val date: LocalDate, val worked: Duration)
@@ -44,91 +45,98 @@ data class TimeReport(
     val rows: List<ReportRow>,
     val days: List<DayTotal>,
     val total: Duration,
+    val overtime: Duration,
     /** Null when no entry in the report has a rate. */
     val totalAmountCents: Long?,
 ) {
     val daysWorked: Int get() = days.count { it.worked > Duration.ZERO }
 }
 
+/** What an exported invoice/timesheet shows. */
+data class ExportOptions(val showAmounts: Boolean = true, val showNotes: Boolean = true)
+
 object ReportBuilder {
     /**
-     * Builds a timesheet for local dates [from]..[to] inclusive from already-filtered [entries].
-     * Entries crossing the edges are clipped to the period.
+     * Timesheet for working days [from]..[to] inclusive. [filter] picks the entries (e.g. one client);
+     * [timesheet] must contain all entries so overtime is counted correctly.
      */
     fun build(
-        entries: List<TimeEntry>,
+        timesheet: Timesheet,
         from: LocalDate,
         to: LocalDate,
-        periods: Periods,
-        now: Instant,
         catalog: Catalog,
         clientName: String? = null,
+        filter: (TimeEntry) -> Boolean = { true },
     ): TimeReport {
-        val range = periods.dates(from, to.plus(1, DateTimeUnit.DAY))
-        val tz = periods.timeZone
-        val inRange = entries.filter { it.span(now).intersect(range) != null }
-        val rows = inRange.sortedBy { it.start }.map { entry ->
-            val start = entry.start.toLocalDateTime(tz)
+        val toExclusive = to.plus(1, DateTimeUnit.DAY)
+        val tz = timesheet.periods.timeZone
+        val now = timesheet.now
+        val rows = timesheet.entries(from, toExclusive, filter).map { entry ->
             ReportRow(
-                date = start.date,
-                start = start,
+                entryId = entry.id,
+                date = timesheet.periods.dateOf(entry.start).coerceIn(from, to),
+                start = entry.start.toLocalDateTime(tz),
                 end = entry.end?.toLocalDateTime(tz),
                 client = catalog.client(entry.work.clientId)?.name.orEmpty(),
                 project = catalog.project(entry.work.projectId)?.name.orEmpty(),
                 task = catalog.task(entry.work.taskId)?.name.orEmpty(),
                 breaks = entry.paused(now),
-                worked = entry.workedWithin(range, now),
+                worked = timesheet.entryWorked(entry.id, from, toExclusive),
+                overtime = timesheet.entryOvertime(entry.id, from, toExclusive),
                 hourlyRateCents = entry.hourlyRateCents,
-                amountCents = entry.amountWithin(range, now),
+                amountCents = timesheet.entryAmount(entry.id, from, toExclusive),
                 note = entry.note,
+                billingStatus = entry.billingStatus,
             )
         }
-        val daily = inRange.dailyTotals(periods, now)
+        val daily = timesheet.daily(filter)
         val days = generateSequence(from) { it.plus(1, DateTimeUnit.DAY) }
             .takeWhile { it <= to }
             .map { DayTotal(it, daily[it] ?: Duration.ZERO) }
             .toList()
         return TimeReport(
             from, to, clientName, rows, days,
-            total = inRange.totalWorked(range, now),
-            totalAmountCents = inRange.totalAmount(range, now),
+            total = timesheet.worked(from, toExclusive, filter),
+            overtime = timesheet.overtime(from, toExclusive, filter),
+            totalAmountCents = timesheet.amount(from, toExclusive, filter),
         )
     }
 }
 
 object CsvExporter {
-    fun toCsv(report: TimeReport, currency: String): String = buildString {
-        appendLine(
-            row(
-                "Date", "Start", "End", "Client", "Project", "Task", "Break (h:mm)", "Worked (h:mm)",
-                "Worked (hours)", "Rate/h", "Amount", "Note",
-            )
+    fun toCsv(report: TimeReport, currency: String, options: ExportOptions = ExportOptions()): String = buildString {
+        val money = options.showAmounts
+        fun line(vararg cells: String?) = appendLine(cells.filterNotNull().joinToString(",") { escape(it) })
+
+        line(
+            "Date", "Start", "End", "Client", "Project", "Task", "Break (h:mm)", "Worked (h:mm)", "Worked (hours)",
+            "Overtime (h:mm)",
+            if (money) "Rate/h" else null, if (money) "Amount" else null,
+            "Status", if (options.showNotes) "Note" else null,
         )
         report.rows.forEach { r ->
-            appendLine(
-                row(
-                    r.date.toString(),
-                    r.start.time.hhmm(),
-                    r.end?.let { if (it.date == r.date) it.time.hhmm() else "${it.date} ${it.time.hhmm()}" } ?: "running",
-                    r.client, r.project, r.task,
-                    r.breaks.formatHm(),
-                    r.worked.formatHm(),
-                    r.worked.formatDecimalHours(),
-                    r.hourlyRateCents?.let { formatMoney(it, currency) }.orEmpty(),
-                    r.amountCents?.let { formatMoney(it, currency) }.orEmpty(),
-                    r.note,
-                )
+            line(
+                r.date.toString(),
+                r.start.time.hhmm(),
+                r.end?.let { if (it.date == r.start.date) it.time.hhmm() else "${it.date} ${it.time.hhmm()}" } ?: "running",
+                r.client, r.project, r.task,
+                r.breaks.formatHm(),
+                r.worked.formatHm(),
+                r.worked.formatDecimalHours(),
+                r.overtime.formatHm(),
+                if (money) r.hourlyRateCents?.let { formatMoney(it, currency) }.orEmpty() else null,
+                if (money) r.amountCents?.let { formatMoney(it, currency) }.orEmpty() else null,
+                r.billingStatus.label,
+                if (options.showNotes) r.note else null,
             )
         }
-        appendLine(
-            row(
-                "Total", "", "", "", "", "", "", report.total.formatHm(), report.total.formatDecimalHours(), "",
-                report.totalAmountCents?.let { formatMoney(it, currency) }.orEmpty(), "",
-            )
+        line(
+            "Total", "", "", "", "", "", "", report.total.formatHm(), report.total.formatDecimalHours(), report.overtime.formatHm(),
+            if (money) "" else null,
+            if (money) report.totalAmountCents?.let { formatMoney(it, currency) }.orEmpty() else null,
+            "", if (options.showNotes) "" else null,
         )
     }
-
-    private fun row(vararg cells: String) = cells.joinToString(",") { escape(it) }
 
     private fun escape(value: String): String =
         if (value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + value.replace("\"", "\"\"") + "\""
