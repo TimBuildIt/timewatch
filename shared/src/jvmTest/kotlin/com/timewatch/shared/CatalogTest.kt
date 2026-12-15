@@ -162,7 +162,7 @@ class CatalogTest {
     private fun assertSameColumnsAsFreshInstall(driver: JdbcSqliteDriver) {
         val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         TimewatchDatabase.Schema.create(fresh)
-        for (table in listOf("server_account", "time_entry", "time_pause", "client", "project", "task", "rate", "invoice", "mileage_rate")) {
+        for (table in listOf("server_account", "time_entry", "time_pause", "client", "project", "task", "rate", "invoice", "mileage_rate", "tax_rate", "invoice_item")) {
             assertEquals(columns(fresh, table), columns(driver, table), "columns of $table")
         }
     }

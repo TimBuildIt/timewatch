@@ -147,3 +147,19 @@ Migration `4.sqm` is additive:
 - **`invoice` columns:** `check_number`, `paid_note` and `paid_on`. They are filled in when an invoice is marked paid and cleared when it is marked not paid.
 
 `Timesheet` adds an entry's mileage to the amount of its first working day. Totals, invoices and locked paid amounts therefore include mileage without a separate code path.
+
+## 17. Schema v6: line items and tax (app 0.6.0)
+
+Migration `5.sqm` is additive:
+
+- **`tax_rate` table:** name and `percent_thousandths` (6.25% is 6250, so rates like 6.875% are exact).
+- **`invoice_item` table:** extra invoice lines such as parts and materials. Each has a description, `quantity_thousandths`, `unit_cents`, `markup_thousandths`, a taxable flag and the `amount_cents` it came to. Amount = quantity × unit price, rounded to the cent, plus the markup, rounded once more.
+- **`invoice` columns:** `items_cents`, `tax_rate_id`, `tax_percent_thousandths` (a copy of the rate when the invoice was made) and `tax_cents`. `total_cents` now includes items and tax. Old invoices have none, so their totals don't change.
+
+Tax is charged only on line items ticked taxable. Changing or deleting a tax rate never changes invoices already made.
+
+Other changes in 0.6.0, with no schema change:
+
+- **Entry times:** entries may be in the future (planned work); only a running timer can't start in the future. Overlapping entries can be saved after a warning. The repository still refuses overlaps unless the caller passes `allowOverlap`.
+- **Billing status:** it is no longer set from the entry editor; it comes from invoices. The Records selection menu, swipe actions and the "modify all / not invoiced only" prompt still allow bulk changes.
+- **Running-timer notification:** `TimerNotifier` watches the running entry (`observeRunning`) and only reposts the notification when the entry changes. The system's chronometer counts the time worked, so the app isn't woken every second.

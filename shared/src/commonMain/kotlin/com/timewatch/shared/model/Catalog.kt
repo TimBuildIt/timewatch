@@ -66,7 +66,12 @@ data class Catalog(
     val tasks: List<Task> = emptyList(),
     val rates: List<Rate> = emptyList(),
     val mileageRates: List<MileageRate> = emptyList(),
+    val taxRates: List<TaxRate> = emptyList(),
 ) {
+    private val taxById by lazy { taxRates.associateBy { it.id } }
+    val activeTaxRates: List<TaxRate> by lazy { taxRates.filterNot { it.deleted }.sortedBy { it.percentThousandths } }
+    fun taxRate(id: String?): TaxRate? = id?.let(taxById::get)
+
     private val clientsById by lazy { clients.associateBy { it.id } }
     private val projectsById by lazy { projects.associateBy { it.id } }
     private val tasksById by lazy { tasks.associateBy { it.id } }

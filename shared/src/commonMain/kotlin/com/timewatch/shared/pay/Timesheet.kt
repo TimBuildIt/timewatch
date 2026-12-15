@@ -1,5 +1,6 @@
 package com.timewatch.shared.pay
 
+import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.Rate
 import com.timewatch.shared.model.TimeEntry
 import com.timewatch.shared.time.DaySplit
@@ -20,6 +21,30 @@ data class WorkPiece(
     /** Null when the entry has no rate. */
     val amountCents: Long?,
 )
+
+/** A day's (or any period's) worked time and money, with the worked time split by billing status. */
+data class DayTotals(
+    val worked: Duration = Duration.ZERO,
+    /** Null when none of the work has a rate. */
+    val amountCents: Long? = null,
+    val unbilled: Duration = Duration.ZERO,
+    val invoiced: Duration = Duration.ZERO,
+    val paid: Duration = Duration.ZERO,
+    /** The overtime part of [paid]. */
+    val paidOvertime: Duration = Duration.ZERO,
+) {
+    operator fun plus(p: WorkPiece): DayTotals {
+        val s = p.entry.billingStatus
+        return copy(
+            worked = worked + p.worked,
+            amountCents = if (p.amountCents == null) amountCents else (amountCents ?: 0) + p.amountCents,
+            unbilled = if (s == BillingStatus.Unbilled) unbilled + p.worked else unbilled,
+            invoiced = if (s == BillingStatus.Invoiced) invoiced + p.worked else invoiced,
+            paid = if (s == BillingStatus.Paid) paid + p.worked else paid,
+            paidOvertime = if (s == BillingStatus.Paid) paidOvertime + p.overtime else paidOvertime,
+        )
+    }
+}
 
 /**
  * The single place that turns entries into per-day worked time and money:
@@ -126,6 +151,17 @@ class Timesheet(
         pieces.forEach { p -> if (filter(p.entry)) totals[p.date] = (totals[p.date] ?: Duration.ZERO) + p.worked }
         return totals
     }
+
+    /** Totals per working day. */
+    fun dayTotals(filter: (TimeEntry) -> Boolean = { true }): Map<LocalDate, DayTotals> {
+        val totals = HashMap<LocalDate, DayTotals>()
+        pieces.forEach { p -> if (filter(p.entry)) totals[p.date] = (totals[p.date] ?: DayTotals()) + p }
+        return totals
+    }
+
+    /** Totals of [from, toExclusive). */
+    fun totals(from: LocalDate, toExclusive: LocalDate, filter: (TimeEntry) -> Boolean = { true }): DayTotals =
+        piecesIn(from, toExclusive, filter).fold(DayTotals()) { t, p -> t + p }
 
     fun piecesOf(entryId: String, from: LocalDate? = null, toExclusive: LocalDate? = null): List<WorkPiece> =
         byEntry[entryId].orEmpty().filter { (from == null || it.date >= from) && (toExclusive == null || it.date < toExclusive) }

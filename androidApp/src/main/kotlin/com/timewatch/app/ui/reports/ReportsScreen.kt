@@ -129,6 +129,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     var showAmounts by rememberSaveable { mutableStateOf(true) }
     var showNotes by rememberSaveable { mutableStateOf(true) }
     var pickRange by remember { mutableStateOf(false) }
+    var extras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
 
     // Custom loads from the start of the week so weekly overtime is counted correctly.
     val range = remember(period, customFrom, customTo, periods) {
@@ -153,13 +154,14 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     }
     // Running entries aren't finished, so they never go on an invoice.
     val invoiceIds = report.rows.filter { it.end != null }.map { it.entryId }
-    val options = ExportOptions(showAmounts = showAmounts, showNotes = showNotes)
+    val options = ExportOptions(showAmounts = showAmounts, showNotes = showNotes, extras = extras)
+    val canExport = report.rows.isNotEmpty() || extras.items.isNotEmpty()
     fun create() {
         scope.launch {
             val ok = container.runAction {
                 container.invoices.create(
                     container.accountId, clientId, number, today, from, to, invoiceIds,
-                    report.total, report.totalAmountCents, showAmounts, showNotes,
+                    report.total, report.totalAmountCents, showAmounts, showNotes, extras,
                 )
             }
             if (ok) {
@@ -242,6 +244,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
             }
         }
         item { SummaryCard(report, from, to, settings.currency) }
+        item { InvoiceItemsCard(extras, report.totalAmountCents ?: 0, catalog, catalogVm, settings.currency) { extras = it } }
         item {
             Column {
                 OptionRow("Show dollar amounts", showAmounts) { showAmounts = it }
@@ -252,7 +255,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { ReportExporter.sharePdf(context, report, settings.currency, options, container::showMessage) },
-                    enabled = report.rows.isNotEmpty(),
+                    enabled = canExport,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1f),
                 ) {
@@ -262,7 +265,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                 }
                 OutlinedButton(
                     onClick = { ReportExporter.shareCsv(context, report, settings.currency, options, container::showMessage) },
-                    enabled = report.rows.isNotEmpty(),
+                    enabled = canExport,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.weight(1f),
                 ) {
@@ -272,7 +275,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                 }
                 OutlinedButton(
                     onClick = { ReportExporter.print(context, report, settings.currency, options, container::showMessage) },
-                    enabled = report.rows.isNotEmpty(),
+                    enabled = canExport,
                     shape = MaterialTheme.shapes.small,
                     contentPadding = PaddingValues(horizontal = 12.dp),
                 ) { Icon(Icons.Filled.Print, contentDescription = "Print") }
@@ -288,7 +291,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                 )
                 Button(
                     onClick = { if (settings.confirmInvoice) confirmCreate = true else create() },
-                    enabled = invoiceIds.isNotEmpty() && number.isNotBlank(),
+                    enabled = (invoiceIds.isNotEmpty() || extras.items.isNotEmpty()) && number.isNotBlank(),
                     shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(containerColor = BillingStatus.Invoiced.color(), contentColor = Color.Black),
                     modifier = Modifier.height(56.dp),
@@ -331,6 +334,9 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                     Text(
                         "${invoiceIds.size} ${if (invoiceIds.size == 1) "entry" else "entries"} (${Fmt.date(from)} – ${Fmt.date(to)}${clientName?.let { ", $it" }.orEmpty()}) " +
                         "will be saved on this invoice and marked invoiced. Paid entries stay paid. You can share the PDF from the invoice list.",
+                    )
+                    if (!extras.isEmpty) Text(
+                        "Plus ${extras.describe(settings.currency)}. Total ${formatMoney((report.totalAmountCents ?: 0) + extras.itemsCents + extras.taxCents, settings.currency)}.",
                     )
                     Row(
                         Modifier.fillMaxWidth().toggleable(dontAskAgain, role = Role.Checkbox, onValueChange = { dontAskAgain = it }),

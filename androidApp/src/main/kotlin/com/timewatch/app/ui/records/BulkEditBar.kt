@@ -38,10 +38,16 @@ import com.timewatch.app.ui.components.color
 import com.timewatch.shared.data.BulkEdit
 import com.timewatch.shared.data.Change
 import com.timewatch.shared.model.BillingStatus
+import com.timewatch.app.ui.components.DialogButtonRow
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.TimeEntry
 
-/** Bar shown while entries are selected: count, status buttons, edit, delete. */
+/** Bar shown while entries are selected: count, select all, status menu, edit, delete. */
 @Composable
 fun SelectionBar(
     count: Int,
@@ -57,21 +63,57 @@ fun SelectionBar(
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Clear selection") }
                 Text("$count selected", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 IconButton(onClick = onSelectAll) { Icon(Icons.Filled.SelectAll, contentDescription = "Select all shown") }
+                StatusMenu(onStatus)
                 IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, contentDescription = "Change client, project, rate") }
                 IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "Delete selected") }
             }
-            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                BillingStatus.entries.forEach { s ->
-                    Button(
-                        onClick = { onStatus(s) },
-                        shape = MaterialTheme.shapes.small,
-                        colors = ButtonDefaults.buttonColors(containerColor = s.color(), contentColor = Color.Black),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(if (s == BillingStatus.Unbilled) "Unbilled" else s.label, maxLines = 1) }
-                }
+        }
+    }
+}
+
+/** "Status" dropdown: sets the billing status of the selected entries. */
+@Composable
+private fun StatusMenu(onStatus: (BillingStatus) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Text("Status", color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            BillingStatus.entries.forEach { s ->
+                DropdownMenuItem(
+                    text = { Text(if (s == BillingStatus.Unbilled) "Not invoiced" else s.label) },
+                    leadingIcon = { Box(Modifier.size(14.dp).background(s.color())) },
+                    onClick = { open = false; onStatus(s) },
+                )
             }
         }
     }
+}
+
+/**
+ * Some selected entries are invoiced or paid: change them all, only the ones not invoiced yet, or nothing.
+ */
+@Composable
+fun LockedEntriesDialog(title: String, lockedCount: Int, unlockedCount: Int, onAll: () -> Unit, onUninvoicedOnly: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("$title?") },
+        text = {
+            Text(
+                "$lockedCount of the selected ${if (lockedCount == 1) "entry is" else "entries are"} already invoiced or paid. " +
+                    "Changing them doesn't change invoices that were already made.",
+            )
+        },
+        confirmButton = {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                TextButton(onClick = onAll) { Text("Modify all ${lockedCount + unlockedCount}") }
+                TextButton(enabled = unlockedCount > 0, onClick = onUninvoicedOnly) { Text("Modify not invoiced only ($unlockedCount)") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 private const val KEEP = "\u0000keep"
@@ -151,7 +193,8 @@ fun ConfirmDeleteMany(count: Int, onConfirm: () -> Unit, onDismiss: () -> Unit) 
         onDismissRequest = onDismiss,
         title = { Text("Delete $count ${if (count == 1) "entry" else "entries"}?") },
         text = { Text("They are removed from all lists and totals.") },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = {
+            DialogButtonRow(onDelete = onConfirm) { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        },
     )
 }

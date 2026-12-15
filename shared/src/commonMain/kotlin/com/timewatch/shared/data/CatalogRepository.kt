@@ -10,6 +10,7 @@ import com.timewatch.shared.model.Overtime
 import com.timewatch.shared.model.Project
 import com.timewatch.shared.model.Rate
 import com.timewatch.shared.model.Task
+import com.timewatch.shared.model.TaxRate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -29,6 +30,13 @@ class CatalogRepository(
     private val newId: () -> String = { Uuid.random().toString() },
 ) {
     fun observe(accountId: String): Flow<Catalog> = combine(
+        observeMain(accountId),
+        db.taxRateQueries.selectAll(accountId).asFlow().mapToList(ioContext),
+    ) { catalog, taxes ->
+        catalog.copy(taxRates = taxes.map { TaxRate(it.id, it.name, it.percent_thousandths, it.deleted_at != null) })
+    }
+
+    private fun observeMain(accountId: String): Flow<Catalog> = combine(
         db.clientQueries.selectAll(accountId).asFlow().mapToList(ioContext),
         db.projectQueries.selectAll(accountId).asFlow().mapToList(ioContext),
         db.taskQueries.selectAll(accountId).asFlow().mapToList(ioContext),
@@ -187,6 +195,24 @@ class CatalogRepository(
     }
 
     suspend fun deleteMileageRate(id: String) = write { db.mileageRateQueries.softDelete(now(), id) }
+
+    // ---- Tax rates (invoices copy the percent when they are made, so changes never alter old invoices)
+
+    suspend fun addTaxRate(accountId: String, name: String, percentThousandths: Long): String = write {
+        if (percentThousandths < 0) throw TimeTrackingException("A tax rate can't be negative.")
+        val clean = name.trim()
+        db.taxRateQueries.selectAll(accountId).executeAsList()
+            .firstOrNull { it.deleted_at == null && it.percent_thousandths == percentThousandths && it.name.equals(clean, ignoreCase = true) }
+            ?.let { return@write it.id }
+        newId().also { db.taxRateQueries.insert(it, accountId, clean, percentThousandths, now(), now()) }
+    }
+
+    suspend fun updateTaxRate(id: String, name: String, percentThousandths: Long) = write {
+        if (percentThousandths < 0) throw TimeTrackingException("A tax rate can't be negative.")
+        db.taxRateQueries.update(name.trim(), percentThousandths, now(), id)
+    }
+
+    suspend fun deleteTaxRate(id: String) = write { db.taxRateQueries.softDelete(now(), id) }
 
     // ----
 

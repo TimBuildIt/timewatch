@@ -258,6 +258,50 @@ private object TimesheetPdf {
             y += ROW_H
             page.canvas.drawText("Includes ${formatMiles(report.mileageTenths)} miles (mileage is in the amounts)", MARGIN, y, text)
         }
+
+        // Line items (parts, materials…), tax and the invoice total.
+        val extras = options.extras
+        if (extras.items.isNotEmpty() || extras.taxCents > 0) {
+            val right = PAGE_W - MARGIN
+            val amountX = right
+            val unitX = right - 80f
+            val qtyX = right - 160f
+            fun rightText(value: String, x: Float, paint: Paint = text) = page.canvas.drawText(value, x - paint.measureText(value), y, paint)
+            fun room(rows: Int) { if (y + ROW_H * rows > PAGE_H - MARGIN) { doc.finishPage(page); pageNo++; page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create()); y = MARGIN } }
+            room(4)
+            y += ROW_H * 1.5f
+            page.canvas.drawText("Items", MARGIN, y, bold)
+            rightText("Qty", qtyX, bold)
+            if (options.showAmounts) {
+                rightText("Unit price", unitX, bold)
+                rightText("Amount", amountX, bold)
+            }
+            page.canvas.drawLine(MARGIN, y + 4, right, y + 4, line)
+            y += 4
+            extras.items.forEach { i ->
+                room(2)
+                y += ROW_H
+                page.canvas.drawText(fit(i.description + if (i.taxable) " *" else "", qtyX - MARGIN - 40f, text), MARGIN, y, text)
+                rightText(com.timewatch.shared.model.formatThousandths(i.quantityThousandths), qtyX)
+                if (options.showAmounts) {
+                    rightText(formatMoney(i.markedUpUnitCents, currency), unitX)
+                    rightText(formatMoney(i.amountCents, currency), amountX)
+                }
+            }
+            if (options.showAmounts) {
+                y += 6
+                page.canvas.drawLine(qtyX - 60f, y, right, y, line)
+                fun total(label: String, cents: Long, paint: Paint = text) { room(1); y += ROW_H; rightText(label, unitX, paint); rightText(formatMoney(cents, currency), amountX, paint) }
+                total("Time", report.totalAmountCents ?: 0)
+                total("Items", extras.itemsCents)
+                if (extras.taxCents > 0) total(extras.taxLabel(), extras.taxCents)
+                total("Total", (report.totalAmountCents ?: 0) + extras.itemsCents + extras.taxCents, bold)
+                if (extras.items.any { it.taxable } && extras.taxCents > 0) {
+                    y += ROW_H
+                    page.canvas.drawText("* taxable", MARGIN, y, text)
+                }
+            }
+        }
         doc.finishPage(page)
 
         try {

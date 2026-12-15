@@ -7,6 +7,7 @@ import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.Overtime
 import com.timewatch.shared.money.RateInput
 import com.timewatch.shared.money.MileageInput
+import com.timewatch.shared.model.TaxInput
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -64,6 +65,14 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     suspend fun unpaidEntriesWithMileageRate(rateId: String): Long = container.timeEntries.unpaidCountForMileageRate(rateId)
 
     fun deleteMileageRate(id: String) = run({ repo.deleteMileageRate(id) }, {})
+
+    fun addTaxRate(input: TaxInput, onAdded: (String) -> Unit = {}) =
+        run({ repo.addTaxRate(accountId, input.name, input.percentThousandths) }, onAdded)
+
+    fun updateTaxRate(id: String, input: TaxInput, onDone: () -> Unit = {}) =
+        run({ repo.updateTaxRate(id, input.name, input.percentThousandths) }, { onDone() })
+
+    fun deleteTaxRate(id: String) = run({ repo.deleteTaxRate(id) }, {})
 
     private fun <T> run(action: suspend () -> T, onSuccess: (T) -> Unit) {
         viewModelScope.launch {

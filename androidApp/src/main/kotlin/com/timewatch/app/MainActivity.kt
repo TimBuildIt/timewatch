@@ -1,5 +1,9 @@
 package com.timewatch.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -21,6 +25,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as TimewatchApp).container
+        // The running-timer notification needs this on Android 13+. Asked once; the setting can turn it off.
+        if (Build.VERSION.SDK_INT >= 33 && container.settings.settings.value.timerNotification &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            registerForActivityResult(ActivityResultContracts.RequestPermission()) {}.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         setContent {
             val settings by container.settings.settings.collectAsStateWithLifecycle()
             val dark = isDarkTheme(settings)

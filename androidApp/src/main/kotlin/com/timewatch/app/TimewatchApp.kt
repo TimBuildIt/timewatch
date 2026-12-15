@@ -22,6 +22,7 @@ class TimewatchApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        TimerNotifier(this, container).start()
     }
 }
 

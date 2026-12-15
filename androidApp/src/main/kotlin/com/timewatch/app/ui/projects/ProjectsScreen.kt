@@ -53,6 +53,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.timewatch.shared.model.formatMills
 import com.timewatch.shared.money.MileageInput
+import com.timewatch.shared.model.TaxInput
+import com.timewatch.shared.model.formatPercent
+import com.timewatch.shared.model.parsePercentToThousandths
+import com.timewatch.app.ui.components.ConfirmDeleteDialog
+import com.timewatch.app.ui.components.DialogButtonRow
 import com.timewatch.shared.money.parseMoneyToMills
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -72,7 +77,7 @@ import com.timewatch.shared.money.RateInput
 import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.money.parseMoneyToCents
 
-private enum class CatalogTab(val label: String) { Clients("Clients"), Rates("Rates"), Mileage("Mileage") }
+private enum class CatalogTab(val label: String) { Clients("Clients"), Rates("Rates"), Mileage("Mileage"), Tax("Tax") }
 
 /** What the edit dialog is open for. */
 private sealed interface Editing {
@@ -81,6 +86,7 @@ private sealed interface Editing {
     data class Task(val id: String) : Editing
     data class Rate(val id: String) : Editing
     data class Mileage(val id: String) : Editing
+    data class Tax(val id: String) : Editing
 }
 
 private const val NO_CLIENT = "no-client"
@@ -107,6 +113,7 @@ fun ProjectsScreen() {
             CatalogTab.Clients -> ClientTree(catalog, currency, vm, stats) { editing = it }
             CatalogTab.Rates -> RateList(catalog, currency, vm) { editing = Editing.Rate(it) }
             CatalogTab.Mileage -> MileageList(catalog, currency, vm) { editing = Editing.Mileage(it) }
+            CatalogTab.Tax -> TaxList(catalog, vm) { editing = Editing.Tax(it) }
         }
     }
 
@@ -116,6 +123,7 @@ fun ProjectsScreen() {
         is Editing.Task -> TaskDialog(e.id, catalog, vm) { editing = null }
         is Editing.Rate -> RateDialog(e.id, catalog, currency, vm) { editing = null }
         is Editing.Mileage -> MileageDialog(e.id, catalog, currency, vm) { editing = null }
+        is Editing.Tax -> TaxDialog(e.id, catalog, vm) { editing = null }
         null -> Unit
     }
 }
@@ -441,26 +449,15 @@ private fun EditDialog(
         onDismissRequest = onClose,
         title = { Text(title) },
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() } },
-        confirmButton = { TextButton(onClick = onSave) { Text("Save") } },
-        dismissButton = {
-            Row {
-                TextButton(onClick = { confirm = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        confirmButton = {
+            DialogButtonRow(onDelete = { confirm = true }) {
                 TextButton(onClick = onClose) { Text("Cancel") }
+                TextButton(onClick = onSave) { Text("Save") }
             }
         },
     )
     if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("Delete?") },
-            text = { Text(deleteWarning) },
-            confirmButton = {
-                TextButton(onClick = { confirm = false; onDelete(); onClose() }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
-        )
+        ConfirmDeleteDialog("Delete?", deleteWarning, onConfirm = { confirm = false; onDelete(); onClose() }, onDismiss = { confirm = false })
     }
 }
 
@@ -741,5 +738,95 @@ private fun MileageDialog(id: String, catalog: Catalog, currency: String, vm: Ca
                 )
             }
         }
+    }
+}
+
+// ---- Tax rates
+
+@Composable
+private fun TaxList(catalog: Catalog, vm: CatalogViewModel, onClick: (String) -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Column(Modifier.padding(16.dp)) { TaxAdd { vm.addTaxRate(it) } }
+            HorizontalDivider()
+        }
+        if (catalog.activeTaxRates.isEmpty()) {
+            item {
+                Text(
+                    "No tax rates yet. Add one (for example Sales tax at 6.25%), then pick it when making an invoice. " +
+                        "It is charged on the line items you tick as taxable.",
+                    modifier = Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        items(catalog.activeTaxRates, key = { it.id }) { rate ->
+            ListItem(
+                headlineContent = { Text(rate.name.ifBlank { "Unnamed tax" }) },
+                supportingContent = { Text(formatPercent(rate.percentThousandths)) },
+                modifier = Modifier.clickable { onClick(rate.id) },
+            )
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun TaxAdd(onAdd: (TaxInput) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    val pct = parsePercentToThousandths(amount)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(name, { name = it }, placeholder = { Text("Tax name") }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(
+            amount, { amount = it },
+            placeholder = { Text("%") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            isError = amount.isNotBlank() && pct == null,
+            modifier = Modifier.width(96.dp),
+        )
+        Button(
+            onClick = {
+                onAdd(TaxInput(name.trim(), pct!!))
+                name = ""
+                amount = ""
+            },
+            enabled = pct != null,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.height(56.dp),
+        ) { Text("Add") }
+    }
+}
+
+@Composable
+private fun TaxDialog(id: String, catalog: Catalog, vm: CatalogViewModel, onClose: () -> Unit) {
+    val rate = catalog.taxRate(id) ?: return onClose()
+    var name by remember { mutableStateOf(rate.name) }
+    var amount by remember { mutableStateOf(formatPercent(rate.percentThousandths).removeSuffix("%")) }
+    val pct = parsePercentToThousandths(amount)
+
+    EditDialog(
+        title = "Edit tax rate",
+        onSave = { if (pct != null) vm.updateTaxRate(id, TaxInput(name, pct), onClose) },
+        onDelete = { vm.deleteTaxRate(id) },
+        deleteWarning = "This tax rate will be removed from the lists. Invoices already made keep their tax.",
+        onClose = onClose,
+    ) {
+        OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            amount, { amount = it },
+            label = { Text("Percent") },
+            suffix = { Text("%") },
+            singleLine = true,
+            isError = pct == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "Changes apply to new invoices. Invoices already made keep the tax they were made with.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

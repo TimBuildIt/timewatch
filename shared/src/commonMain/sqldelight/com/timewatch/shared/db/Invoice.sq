@@ -24,7 +24,12 @@ CREATE TABLE invoice (
     -- Added in schema v5: how the invoice was paid.
     check_number TEXT NOT NULL DEFAULT '',
     paid_note TEXT NOT NULL DEFAULT '',
-    paid_on TEXT
+    paid_on TEXT,
+    -- Added in schema v6: extra line items and tax. total_cents includes both.
+    items_cents INTEGER NOT NULL DEFAULT 0,
+    tax_rate_id TEXT REFERENCES tax_rate(id),
+    tax_percent_thousandths INTEGER,
+    tax_cents INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX invoice_account ON invoice(account_id, issued_on);
@@ -45,6 +50,11 @@ insert:
 INSERT INTO invoice (id, account_id, client_id, number, issued_on, period_from, period_to, worked_minutes, total_cents,
     status, show_amounts, show_notes, note, import_key, created_at, updated_at, deleted_at, pending_sync)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1);
+
+setExtras:
+UPDATE invoice SET items_cents = :itemsCents, tax_rate_id = :taxRateId, tax_percent_thousandths = :taxPercent,
+    tax_cents = :taxCents, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
 
 updatePaid:
 UPDATE invoice SET status = :status, check_number = :checkNumber, paid_note = :paidNote, paid_on = :paidOn,

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -172,7 +173,9 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
     var showPreview by remember { mutableStateOf(false) }
     var askPaid by remember { mutableStateOf(false) }
     val report = remember(entries, invoice, catalog, sheet) { invoiceReport(invoice, entries, catalog, sheet) }
-    val options = ExportOptions(showAmounts = invoice.showAmounts, showNotes = invoice.showNotes)
+    var extras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
+    LaunchedEffect(invoice) { extras = container.invoices.extras(invoice, catalog.taxRate(invoice.taxRateId)?.name.orEmpty()) }
+    val options = ExportOptions(showAmounts = invoice.showAmounts, showNotes = invoice.showNotes, extras = extras)
 
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -214,7 +217,7 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
-        if (entries.isEmpty()) {
+        if (entries.isEmpty() && extras.items.isEmpty()) {
             Text("No entries are linked to this invoice.", modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         entries.forEach { entry ->
@@ -222,6 +225,22 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
                 EntryItem.of(entry, sheet), periods.timeZone, catalog, currency, showDate = true,
                 onClick = { editing = EditTarget.Existing(entry) },
             )
+        }
+        extras.items.forEach { item ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text(
+                    "${item.description} · ${com.timewatch.shared.model.formatThousandths(item.quantityThousandths)} × ${formatMoney(item.markedUpUnitCents, currency)}" +
+                        if (item.taxable) " · taxable" else "",
+                    modifier = Modifier.weight(1f),
+                )
+                Text(formatMoney(item.amountCents, currency), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            }
+        }
+        if (invoice.taxCents > 0) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text(extras.taxLabel(), modifier = Modifier.weight(1f))
+                Text(formatMoney(invoice.taxCents, currency), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            }
         }
         if (report != null) {
             TextButton(onClick = { showPreview = !showPreview }, modifier = Modifier.padding(horizontal = 4.dp)) {
@@ -239,24 +258,25 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
         }
     }
     if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete invoice ${invoice.number}?") },
-            text = { Text("It is removed from the history. Its entries stay, and go back to not invoiced unless they were paid.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    scope.launch { container.runAction { container.invoices.delete(invoice.id) } }
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        com.timewatch.app.ui.components.ConfirmDeleteDialog(
+            title = "Delete invoice ${invoice.number}?",
+            text = "It is removed from the history. Its entries stay, and go back to not invoiced unless they were paid.",
+            onConfirm = {
+                confirmDelete = false
+                scope.launch { container.runAction { container.invoices.delete(invoice.id) } }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+            onDismiss = { confirmDelete = false },
         )
     }
 }
 
 /** The invoice as a report (for the PDF): its entries over its period. */
 private fun invoiceReport(invoice: Invoice, entries: List<TimeEntry>, catalog: Catalog, sheet: com.timewatch.shared.pay.Timesheet): TimeReport? {
-    if (entries.isEmpty()) return null
+    if (entries.isEmpty()) {
+        // Line items only.
+        val day = invoice.periodFrom ?: invoice.issuedOn
+        return ReportBuilder.build(sheet, day, invoice.periodTo ?: day, catalog, catalog.client(invoice.clientId)?.name).copy(invoiceNumber = invoice.number)
+    }
     // Ends too, so work past midnight on the last day is included.
     val dates = entries.flatMap { listOfNotNull(sheet.periods.dateOf(it.start), it.end?.let(sheet.periods::dateOf)) }
     val from = minOf(invoice.periodFrom ?: dates.min(), dates.min())

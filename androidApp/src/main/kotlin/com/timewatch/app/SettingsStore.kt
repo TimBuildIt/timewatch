@@ -54,6 +54,8 @@ data class AppSettings(
     val swipeRight: SwipeAction = SwipeAction.Resume,
     // Invoices
     val confirmInvoice: Boolean = true,
+    /** Show a notification with Pause and Stop while the timer runs. */
+    val timerNotification: Boolean = true,
 )
 
 /**
@@ -80,6 +82,7 @@ class SettingsStore(context: Context) {
             .putString("swipeLeft", next.swipeLeft.name)
             .putString("swipeRight", next.swipeRight.name)
             .putBoolean("confirmInvoice", next.confirmInvoice)
+            .putBoolean("timerNotification", next.timerNotification)
             .apply()
         _settings.value = next
     }
@@ -98,6 +101,7 @@ class SettingsStore(context: Context) {
             swipeLeft = enumOr(prefs.getString("swipeLeft", null), SwipeAction.Delete),
             swipeRight = enumOr(prefs.getString("swipeRight", null), SwipeAction.Resume),
             confirmInvoice = prefs.getBoolean("confirmInvoice", true),
+            timerNotification = prefs.getBoolean("timerNotification", true),
         )
     }
 

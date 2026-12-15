@@ -35,22 +35,35 @@ class EntriesViewModel(private val container: AppContainer) : ViewModel() {
         end: Instant?,
         note: String,
         work: WorkSelection,
-        status: BillingStatus,
         breakMinutes: Int,
         mileage: Mileage,
+        /** False: check for overlaps first and call [onOverlap] instead of saving when there is one. */
+        allowOverlap: Boolean,
+        onOverlap: (TimeEntry) -> Unit,
         onSaved: () -> Unit,
     ) {
         viewModelScope.launch {
+            var overlap: TimeEntry? = null
             val ok = container.runAction {
+                if (!allowOverlap) {
+                    overlap = repo.findOverlap(accountId, start, end, existingId)
+                    if (overlap != null) return@runAction
+                }
                 if (existingId == null) {
-                    repo.addEntry(accountId, start, end ?: throw TimeTrackingException("Please enter an end time."), note, work, breakMinutes, status, mileage)
+                    repo.addEntry(
+                        accountId, start, end ?: throw TimeTrackingException("Please enter an end time."), note, work, breakMinutes,
+                        mileage = mileage, allowOverlap = true,
+                    )
                 } else {
-                    repo.updateEntry(existingId, start, end, note, work, status, breakMinutes, mileage)
+                    repo.updateEntry(existingId, start, end, note, work, null, breakMinutes, mileage, allowOverlap = true)
                 }
             }
+            overlap?.let { onOverlap(it); return@launch }
             if (ok) onSaved()
         }
     }
+
+    suspend fun invoice(id: String) = container.invoices.get(id)
 
     /** Mark entries as not invoiced, invoiced or paid. */
     fun setBillingStatus(ids: Collection<String>, status: BillingStatus, onDone: () -> Unit = {}) {

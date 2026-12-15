@@ -1,9 +1,8 @@
 package com.timewatch.app.ui.records
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,14 +14,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.timewatch.app.ui.Fmt
+import com.timewatch.app.ui.theme.StatusColors
+import com.timewatch.shared.money.formatMoney
+import com.timewatch.shared.pay.DayTotals
 import com.timewatch.shared.time.Periods
 import com.timewatch.shared.time.formatHm
 import kotlinx.datetime.DateTimeUnit
@@ -30,6 +42,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.plus
 import kotlin.time.Duration
+import kotlin.time.DurationUnit
 
 enum class CalendarMode(val label: String) { Week("Week"), Month("Month"), Year("Year") }
 
@@ -37,13 +50,67 @@ enum class CalendarMode(val label: String) { Week("Week"), Month("Month"), Year(
 class CalendarDays(
     val periods: Periods,
     val today: LocalDate,
-    val totals: Map<LocalDate, Duration>,
+    val totals: Map<LocalDate, DayTotals>,
     val selection: ClosedRange<LocalDate>?,
+    val currency: String,
     val onTap: (LocalDate) -> Unit,
 ) {
-    fun worked(d: LocalDate) = totals[d] ?: Duration.ZERO
+    fun of(d: LocalDate): DayTotals? = totals[d]?.takeIf { it.worked > Duration.ZERO }
     fun selected(d: LocalDate) = selection?.contains(d) == true
 }
+
+/** Colors shared by every calendar view. */
+private class CalendarColors(val empty: Color, val text: Color, val selected: Color, val today: Color)
+
+@Composable
+private fun calendarColors(): CalendarColors {
+    val c = MaterialTheme.colorScheme
+    return CalendarColors(c.surfaceVariant.copy(alpha = 0.5f), c.onSurface, c.onSurface, c.tertiary)
+}
+
+/**
+ * Fills a day like the statistics bars: from the bottom, paid (green, its overtime blue), then
+ * invoiced (yellow), then not invoiced (red), each by its share of the day's hours.
+ */
+private fun DrawScope.drawDayFill(topLeft: Offset, size: Size, day: DayTotals?, empty: Color) {
+    if (day == null) {
+        drawRect(empty, topLeft, size)
+        return
+    }
+    val total = day.worked.toDouble(DurationUnit.SECONDS).takeIf { it > 0 } ?: return drawRect(empty, topLeft, size)
+    var bottom = topLeft.y + size.height
+    listOf(
+        StatusColors.Paid to day.paid - day.paidOvertime,
+        StatusColors.PaidOvertime to day.paidOvertime,
+        StatusColors.Invoiced to day.invoiced,
+        StatusColors.Unbilled to day.unbilled,
+    ).forEach { (color, part) ->
+        val h = (part.toDouble(DurationUnit.SECONDS) / total * size.height).toFloat()
+        if (h > 0f) {
+            drawRect(color, Offset(topLeft.x, bottom - h), Size(size.width, h))
+            bottom -= h
+        }
+    }
+}
+
+private fun DrawScope.drawMarks(topLeft: Offset, size: Size, date: LocalDate, days: CalendarDays, colors: CalendarColors, width: Float) {
+    if (days.selected(date)) {
+        drawRect(colors.selected, topLeft + Offset(width / 2, width / 2), Size(size.width - width, size.height - width), style = Stroke(width))
+    } else if (date == days.today) {
+        drawRect(colors.today, topLeft + Offset(width / 2, width / 2), Size(size.width - width, size.height - width), style = Stroke(width))
+    }
+}
+
+/** Cells with work are bright, so their text is black; empty cells use the theme's text color. */
+private fun textColor(day: DayTotals?, colors: CalendarColors) = if (day != null) Color.Black else colors.text
+
+private fun Modifier.dayBackground(date: LocalDate, days: CalendarDays, colors: CalendarColors) = drawBehind {
+    drawDayFill(Offset.Zero, size, days.of(date), colors.empty)
+    drawMarks(Offset.Zero, size, date, days, colors, 2.dp.toPx())
+}
+
+/** Whole dollars, short enough for a calendar cell. */
+private fun shortMoney(cents: Long, currency: String) = formatMoney((cents + 50) / 100 * 100, currency).removeSuffix(".00")
 
 @Composable
 fun WeekdayHeader(days: CalendarDays, small: Boolean = false) {
@@ -84,7 +151,7 @@ fun MonthCalendar(month: LocalDate, days: CalendarDays) {
         monthCells(month, days.periods).chunked(7).forEach { week ->
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 week.forEach { date ->
-                    Box(Modifier.weight(1f).aspectRatio(0.9f)) {
+                    Box(Modifier.weight(1f).aspectRatio(0.72f)) {
                         if (date != null) DayCell(date, days)
                     }
                 }
@@ -94,12 +161,44 @@ fun MonthCalendar(month: LocalDate, days: CalendarDays) {
 }
 
 @Composable
+private fun DayCell(date: LocalDate, days: CalendarDays, showMonth: Boolean = false) {
+    val colors = calendarColors()
+    val day = days.of(date)
+    val content = textColor(day, colors)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .dayBackground(date, days, colors)
+            .clickable { days.onTap(date) }
+            .padding(vertical = 2.dp, horizontal = 1.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (showMonth) Text(Fmt.monthShort(date), color = content, fontSize = 10.sp)
+        Text(date.dayOfMonth.toString(), color = content, style = MaterialTheme.typography.bodyMedium)
+        if (day != null) {
+            Text(day.worked.formatHm(), color = content, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            day.amountCents?.let {
+                Text(shortMoney(it, days.currency), color = content, fontSize = 10.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
+/**
+ * The year view. Each month is one Canvas (not 30-odd composables), so the 365 days draw quickly.
+ * A cell shows the day number near the top and its hours, smaller, under it.
+ */
+@Composable
 fun YearCalendar(year: Int, days: CalendarDays, onMonthClick: (LocalDate) -> Unit) {
+    val colors = calendarColors()
+    val measurer = rememberTextMeasurer(cacheSize = 64)
     Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         (1..12).chunked(3).forEach { months ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 months.forEach { m ->
                     val first = LocalDate(year, m, 1)
+                    val cells = remember(first, days.periods) { monthCells(first, days.periods) }
+                    val rows = cells.size / 7
                     Column(Modifier.weight(1f)) {
                         Text(
                             Fmt.monthShort(first),
@@ -108,12 +207,40 @@ fun YearCalendar(year: Int, days: CalendarDays, onMonthClick: (LocalDate) -> Uni
                             modifier = Modifier.fillMaxWidth().clickable { onMonthClick(first) }.padding(vertical = 2.dp),
                         )
                         WeekdayHeader(days, small = true)
-                        monthCells(first, days.periods).chunked(7).forEach { week ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(1.dp), modifier = Modifier.padding(bottom = 1.dp)) {
-                                week.forEach { date ->
-                                    Box(Modifier.weight(1f).aspectRatio(1f)) {
-                                        if (date != null) MiniDayCell(date, days)
+                        Canvas(
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(7f / rows)
+                                .pointerInput(cells, days.onTap) {
+                                    detectTapGestures { p ->
+                                        val col = (p.x / (size.width / 7f)).toInt().coerceIn(0, 6)
+                                        val row = (p.y / (size.height / rows.toFloat())).toInt().coerceIn(0, rows - 1)
+                                        cells[row * 7 + col]?.let(days.onTap)
                                     }
+                                },
+                        ) {
+                            val cellW = size.width / 7f
+                            val cellH = size.height / rows
+                            val gap = 1.dp.toPx()
+                            val numberStyle = TextStyle(fontSize = 7.5.sp, lineHeight = 7.5.sp)
+                            val hoursStyle = TextStyle(fontSize = 6.sp, lineHeight = 6.sp, fontWeight = FontWeight.Bold)
+                            cells.forEachIndexed { i, date ->
+                                if (date == null) return@forEachIndexed
+                                val topLeft = Offset((i % 7) * cellW, (i / 7) * cellH)
+                                val cell = Size(cellW - gap, cellH - gap)
+                                val day = days.of(date)
+                                drawDayFill(topLeft, cell, day, colors.empty)
+                                drawMarks(topLeft, cell, date, days, colors, gap)
+                                val color = textColor(day, colors)
+                                val number = measurer.measure(date.dayOfMonth.toString(), numberStyle)
+                                val top = if (day == null) (cell.height - number.size.height) / 2 else cell.height * 0.02f
+                                drawText(number, color, topLeft + Offset((cell.width - number.size.width) / 2, top))
+                                if (day != null) {
+                                    val hours = measurer.measure(shortHours(day.worked), hoursStyle)
+                                    drawText(
+                                        hours, color,
+                                        topLeft + Offset((cell.width - hours.size.width) / 2, top + number.size.height),
+                                    )
                                 }
                             }
                         }
@@ -124,6 +251,13 @@ fun YearCalendar(year: Int, days: CalendarDays, onMonthClick: (LocalDate) -> Uni
     }
 }
 
+/** Hours for a tiny cell: "7.5", or whole hours from 10 up. */
+private fun shortHours(d: Duration): String {
+    val h = d.toDouble(DurationUnit.HOURS)
+    val tenths = kotlin.math.round(h * 10).toLong()
+    return if (tenths >= 100) (tenths / 10).toString() else if (tenths % 10 == 0L) (tenths / 10).toString() else "${tenths / 10}.${tenths % 10}"
+}
+
 /** Dates of [month] padded with leading nulls so the first day lands under its weekday. */
 private fun monthCells(month: LocalDate, periods: Periods): List<LocalDate?> {
     val first = LocalDate(month.year, month.month, 1)
@@ -132,58 +266,3 @@ private fun monthCells(month: LocalDate, periods: Periods): List<LocalDate?> {
     val cells = List(leading) { null } + dates
     return cells + List((7 - cells.size % 7) % 7) { null }
 }
-
-private data class CellColors(val background: androidx.compose.ui.graphics.Color, val content: androidx.compose.ui.graphics.Color)
-
-@Composable
-private fun colorsFor(date: LocalDate, days: CalendarDays): CellColors {
-    val c = MaterialTheme.colorScheme
-    return when {
-        days.selected(date) -> CellColors(c.primary, c.onPrimary)
-        days.worked(date) > Duration.ZERO -> CellColors(c.secondaryContainer, c.onSecondaryContainer)
-        else -> CellColors(c.surfaceVariant.copy(alpha = 0.5f), c.onSurface)
-    }
-}
-
-@Composable
-private fun DayCell(date: LocalDate, days: CalendarDays, showMonth: Boolean = false) {
-    val colors = colorsFor(date, days)
-    val worked = days.worked(date)
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(colors.background, RectangleShape)
-            .then(todayBorder(date, days))
-            .clickable { days.onTap(date) }
-            .padding(3.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        if (showMonth) Text(Fmt.monthShort(date), color = colors.content, fontSize = 10.sp)
-        Text(date.dayOfMonth.toString(), color = colors.content, style = MaterialTheme.typography.bodyMedium)
-        if (worked > Duration.ZERO) {
-            Text(worked.formatHm(), color = colors.content, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-@Composable
-private fun MiniDayCell(date: LocalDate, days: CalendarDays) {
-    val colors = colorsFor(date, days)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(colors.background, RectangleShape)
-            .then(todayBorder(date, days, 1.dp))
-            .clickable { days.onTap(date) },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(date.dayOfMonth.toString(), color = colors.content, fontSize = 7.sp, lineHeight = 7.sp)
-    }
-}
-
-@Composable
-private fun todayBorder(date: LocalDate, days: CalendarDays, width: androidx.compose.ui.unit.Dp = 2.dp): Modifier =
-    if (date == days.today) {
-        val color = if (days.selected(date)) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.tertiary
-        Modifier.border(BorderStroke(width, color), RectangleShape)
-    } else Modifier

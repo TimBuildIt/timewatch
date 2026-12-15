@@ -3,6 +3,7 @@
 wipeAll {
     DELETE FROM time_pause;
     DELETE FROM time_entry;
+    DELETE FROM invoice_item;
     DELETE FROM invoice;
     DELETE FROM task;
     DELETE FROM project;
@@ -10,4 +11,5 @@ wipeAll {
     DELETE FROM client;
     DELETE FROM rate;
     DELETE FROM mileage_rate;
+    DELETE FROM tax_rate;
 }

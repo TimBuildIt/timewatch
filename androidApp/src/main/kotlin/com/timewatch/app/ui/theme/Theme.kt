@@ -57,6 +57,8 @@ object StatusColors {
     val Unbilled = Color(0xFFE53935)
     val Invoiced = Color(0xFFFDD835)
     val Paid = Color(0xFF43A047)
+    /** The overtime part of paid work. */
+    val PaidOvertime = Color(0xFF1E88E5)
 }
 
 /** Squared-off look: corners are 0–2 dp instead of Material's rounded defaults. */

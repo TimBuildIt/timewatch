@@ -12,6 +12,8 @@ import com.timewatch.shared.data.createTimewatchDatabase
 import com.timewatch.shared.importer.TimetrackerBackup
 import com.timewatch.shared.importer.TimetrackerImporter
 import com.timewatch.shared.model.BillingStatus
+import com.timewatch.shared.model.InvoiceExtras
+import com.timewatch.shared.model.InvoiceItem
 import com.timewatch.shared.model.Overtime
 import com.timewatch.shared.model.WorkSelection
 import com.timewatch.shared.model.nextInvoiceNumber
@@ -91,6 +93,31 @@ class BillingTest {
         assertEquals(LocalDate(2026, 12, 20), paid.paidOn)
         invoices.setPaid(inv, false)
         assertEquals("", invoices.observe(account).first().single().checkNumber)
+    }
+
+    @Test
+    fun lineItemsAndTaxAddToTheInvoice() = runTest {
+        // 2.5 × $10.00 + 20% markup = $30.00, taxable; 1 × $5.00, not taxable. Tax 6.25% of $30.00 = $1.88 (1.875 rounded).
+        val tax = catalog.addTaxRate(account, "Sales", 6250)
+        val extras = InvoiceExtras(
+            listOf(InvoiceItem("Gravel", 2500, 1000, 20_000, taxable = true), InvoiceItem("Fee", 1000, 500)),
+            tax, "Sales", 6250,
+        )
+        assertEquals(3500, extras.itemsCents)
+        assertEquals(188, extras.taxCents)
+        val e = entries.addEntry(account, now - 2.hours, now, "")
+        val inv = invoices.create(account, null, "INV-1", LocalDate(2026, 12, 14), null, null, listOf(e), 2.hours, 4000, true, true, extras)
+        val saved = invoices.observe(account).first().single { it.id == inv }
+        assertEquals(4000 + 3500 + 188L, saved.totalCents)
+        assertEquals(188, saved.taxCents)
+        assertEquals(extras.items, invoices.extras(saved, "Sales").items)
+
+        // A later tax change doesn't touch the saved invoice.
+        catalog.updateTaxRate(tax, "Sales", 7000)
+        assertEquals(6250L, invoices.observe(account).first().single().taxPercentThousandths)
+        // Line items alone can make an invoice.
+        invoices.create(account, null, "INV-2", LocalDate(2026, 12, 14), null, null, emptyList(), 0.hours, null, true, true, InvoiceExtras(listOf(InvoiceItem("Part", 1000, 999))))
+        assertEquals(999L, invoices.observe(account).first().single { it.number == "INV-2" }.totalCents)
     }
 
     @Test

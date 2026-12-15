@@ -1,0 +1,27 @@
+-- A tax rate, e.g. "Sales tax" at 6.25%. Invoices copy the percent when they are made.
+CREATE TABLE tax_rate (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES server_account(id),
+    name TEXT NOT NULL,
+    -- Thousandths of a percent: 6.25% is 6250.
+    percent_thousandths INTEGER NOT NULL CHECK (percent_thousandths >= 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+-- Includes deleted rows so old invoices can still show their names.
+selectAll:
+SELECT * FROM tax_rate WHERE account_id = ?;
+
+insert:
+INSERT INTO tax_rate (id, account_id, name, percent_thousandths, created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, ?, ?, ?, NULL, 1);
+
+update:
+UPDATE tax_rate SET name = :name, percent_thousandths = :percentThousandths, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
+
+softDelete:
+UPDATE tax_rate SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1 WHERE id = :id;

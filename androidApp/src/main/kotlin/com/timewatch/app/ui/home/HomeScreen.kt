@@ -172,17 +172,12 @@ fun HomeScreen() {
         )
     }
     confirmDeleteOf?.let { entry ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { confirmDeleteOf = null },
-            title = { Text("Delete this entry?") },
-            text = { Text("${Fmt.time(entry.start, state.timeZone)} – ${entry.end?.let { Fmt.time(it, state.timeZone) } ?: "now"}") },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    confirmDeleteOf = null
-                    entriesVm.delete(entry.id) {}
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmDeleteOf = null }) { Text("Cancel") } },
+        com.timewatch.app.ui.components.ConfirmDeleteDialog(
+            title = "Delete this entry?",
+            text = "${Fmt.time(entry.start, state.timeZone)} – ${entry.end?.let { Fmt.time(it, state.timeZone) } ?: "now"}" +
+                if (entry.billingStatus != com.timewatch.shared.model.BillingStatus.Unbilled) "\nIt is ${entry.billingStatus.label.lowercase()}." else "",
+            onConfirm = { confirmDeleteOf = null; entriesVm.delete(entry.id) {} },
+            onDismiss = { confirmDeleteOf = null },
         )
     }
     editing?.let { EntryEditor(it, entriesVm, catalogVm, catalog, settings.currency, state.timeZone, onClose = { editing = null }) }

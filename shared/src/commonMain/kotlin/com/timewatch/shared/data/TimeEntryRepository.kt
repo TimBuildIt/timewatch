@@ -16,6 +16,8 @@ import com.timewatch.shared.time.TimeRange
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 import kotlinx.datetime.DateTimeUnit
@@ -93,6 +95,13 @@ class TimeEntryRepository(
         entries.selectById(id).executeAsOneOrNull()?.let { it.toModel(pausesOf(it.id)) }
     }
 
+    /** The running entry (with its breaks), updated whenever entries or breaks change; null when stopped. */
+    fun observeRunning(accountId: String): Flow<TimeEntry?> =
+        kotlinx.coroutines.flow.merge(
+            entries.selectRunning(accountId).asFlow(),
+            pauses.selectForRange(accountId, Long.MAX_VALUE, 0).asFlow(),
+        ).map { running(accountId) }.distinctUntilChanged()
+
     suspend fun running(accountId: String): TimeEntry? = withContext(ioContext) {
         entries.selectRunning(accountId).executeAsOneOrNull()?.let { it.toModel(pausesOf(it.id)) }
     }
@@ -169,13 +178,15 @@ class TimeEntryRepository(
         breakMinutes: Int = 0,
         status: BillingStatus = BillingStatus.Unbilled,
         mileage: Mileage = Mileage.NONE,
+        /** Save even if it overlaps another entry (the user was warned). */
+        allowOverlap: Boolean = false,
     ): String = withContext(ioContext) {
         val now = clock.now()
         validateTimes(start, end, now)
         validateBreak(start, end, breakMinutes)
         validateMileage(mileage)
         db.transactionWithResult {
-            requireNoConflict(accountId, start, end, excludeId = "")
+            if (!allowOverlap) requireNoConflict(accountId, start, end, excludeId = "")
             val id = newId()
             insert(id, accountId, start, end, note.trim(), now, work, breakMinutes, mileage)
             if (status != BillingStatus.Unbilled) applyStatus(listOf(id), status, now)
@@ -198,6 +209,7 @@ class TimeEntryRepository(
         breakMinutes: Int? = null,
         /** Null leaves the miles as they are. */
         mileage: Mileage? = null,
+        allowOverlap: Boolean = false,
     ) = withContext(ioContext) {
         val now = clock.now()
         mileage?.let(::validateMileage)
@@ -208,8 +220,8 @@ class TimeEntryRepository(
                 throw TimeTrackingException("Please enter an end time.")
             }
             if (end != null) validateTimes(start, end, now)
-            else if (start > now) throw TimeTrackingException("The start time can't be in the future.")
-            requireNoConflict(existing.account_id, start, end, excludeId = id)
+            else if (start > now) throw TimeTrackingException("A running entry can't start in the future.")
+            if (!allowOverlap) requireNoConflict(existing.account_id, start, end, excludeId = id)
 
             var manual = existing.break_minutes.toInt()
             if (breakMinutes != null) {
@@ -311,6 +323,19 @@ class TimeEntryRepository(
         }
     }
 
+    /**
+     * The first other entry that overlaps [start]..[end] (end null = still running), or null.
+     * Used to warn before saving an overlapping entry.
+     */
+    suspend fun findOverlap(accountId: String, start: Instant, end: Instant?, excludeId: String?): TimeEntry? = withContext(ioContext) {
+        entries.selectFirstConflict(
+            accountId = accountId,
+            excludeId = excludeId ?: "",
+            rangeEnd = end?.ms ?: Long.MAX_VALUE,
+            rangeStart = start.ms,
+        ).executeAsOneOrNull()?.let { it.toModel(pausesOf(it.id)) }
+    }
+
     // ---- Rates applied to existing work
 
     /** How many unpaid entries use [rateId] (what "apply to existing entries" would change). */
@@ -388,9 +413,10 @@ class TimeEntryRepository(
         if (mileage.tenths < 0) throw TimeTrackingException("Miles can't be negative.")
     }
 
+    /** Entries may be in the future (planned work); only the order of start and end is checked. */
+    @Suppress("UNUSED_PARAMETER")
     private fun validateTimes(start: Instant, end: Instant, now: Instant) {
         if (end < start) throw TimeTrackingException("The end time is before the start time.")
-        if (end > now) throw TimeTrackingException("Times can't be in the future.")
     }
 
     private fun validateBreak(start: Instant, end: Instant, breakMinutes: Int) {

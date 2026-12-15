@@ -1,0 +1,33 @@
+-- An extra line on an invoice besides the time worked: parts, materials, equipment and so on.
+CREATE TABLE invoice_item (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES server_account(id),
+    invoice_id TEXT NOT NULL REFERENCES invoice(id),
+    position INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    -- Thousandths: 2.5 is 2500.
+    quantity_thousandths INTEGER NOT NULL,
+    unit_cents INTEGER NOT NULL,
+    -- Thousandths of a percent, like tax_rate.
+    markup_thousandths INTEGER NOT NULL DEFAULT 0,
+    taxable INTEGER NOT NULL DEFAULT 0,
+    -- What the line came to when the invoice was made.
+    amount_cents INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX invoice_item_invoice ON invoice_item(invoice_id, position);
+
+selectForInvoice:
+SELECT * FROM invoice_item WHERE invoice_id = ? AND deleted_at IS NULL ORDER BY position;
+
+insert:
+INSERT INTO invoice_item (id, account_id, invoice_id, position, description, quantity_thousandths, unit_cents,
+    markup_thousandths, taxable, amount_cents, created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1);
+
+softDeleteForInvoice:
+UPDATE invoice_item SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1 WHERE invoice_id = :invoiceId;

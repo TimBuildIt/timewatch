@@ -1,45 +1,70 @@
 package com.timewatch.app.ui.stats
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.timewatch.app.ui.CatalogViewModel
 import com.timewatch.app.ui.EntriesViewModel
 import com.timewatch.app.ui.Fmt
 import com.timewatch.app.ui.appViewModel
 import com.timewatch.app.ui.components.Bar
 import com.timewatch.app.ui.components.BarChart
-import com.timewatch.app.ui.components.StatTile
-import com.timewatch.app.ui.components.color
-import com.timewatch.shared.model.BillingStatus
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.Alignment
 import com.timewatch.app.ui.rememberNow
-import com.timewatch.app.ui.CatalogViewModel
-import com.timewatch.shared.time.TimeRange
+import com.timewatch.app.ui.theme.StatusColors
+import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.time.formatHm
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 import kotlin.time.Duration
+import kotlin.time.DurationUnit
 
 private const val WEEKS_SHOWN = 12
+
+private enum class StatPeriod(val label: String) { Week("This week"), Month("This month"), Year("This year") }
+
+/** Bright, non-status colors for clients in the rings (green, yellow and red mean billing status). */
+private val ClientColors = listOf(
+    Color(0xFF1E88E5), Color(0xFFFB8C00), Color(0xFF8E24AA), Color(0xFF00897B), Color(0xFFD81B60),
+    Color(0xFF3949AB), Color(0xFF00ACC1), Color(0xFFF4511E), Color(0xFF6D4C41), Color(0xFFC0CA33),
+)
+private val NoClientColor = Color(0xFF757575)
 
 @Composable
 fun StatsScreen() {
@@ -50,69 +75,145 @@ fun StatsScreen() {
     val periods = remember(settings) { vm.periods }
     val now by rememberNow()
     val today = periods.dateOf(now)
+    val currency = settings.currency
 
     val thisWeekStart = periods.weekStart(today)
     val firstWeekStart = thisWeekStart.minus(WEEKS_SHOWN - 1, DateTimeUnit.WEEK)
     val yearStart = LocalDate(today.year, 1, 1)
+    val loadFrom = periods.weekStart(minOf(firstWeekStart, yearStart))
     val range = remember(today, periods) {
-        val from = minOf(firstWeekStart, yearStart)
-        periods.dates(from, maxOf(thisWeekStart.plus(1, DateTimeUnit.WEEK), LocalDate(today.year + 1, 1, 1)))
+        periods.dates(loadFrom, maxOf(thisWeekStart.plus(1, DateTimeUnit.WEEK), LocalDate(today.year + 1, 1, 1)))
     }
     val entries by remember(range) { vm.observe(range) }.collectAsStateWithLifecycle(emptyList())
-
     val sheet = remember(entries, now, catalog, periods) { vm.timesheet(entries, now, catalog) }
 
-    // Every range here is made of whole working days.
-    fun total(r: TimeRange) = sheet.worked(periods.dateOf(r.start), periods.dateOf(r.end))
+    var period by rememberSaveable { mutableStateOf(StatPeriod.Year) }
+    val (from, to) = when (period) {
+        StatPeriod.Week -> thisWeekStart to thisWeekStart.plus(1, DateTimeUnit.WEEK)
+        StatPeriod.Month -> periods.monthStart(today).let { it to it.plus(1, DateTimeUnit.MONTH) }
+        StatPeriod.Year -> yearStart to LocalDate(today.year + 1, 1, 1)
+    }
+    val totals = sheet.totals(from, to)
+    val inPeriod = sheet.entries(from, to)
+    val mileageCents: Long = inPeriod.filter { periods.dateOf(it.start).let { d -> d >= from && d < to } }.sumOf { it.mileageCents ?: 0L }
+    val amount = totals.amountCents ?: 0
+    val hours = totals.worked.toDouble(DurationUnit.HOURS)
+    val effective = if (hours > 0) ((amount - mileageCents) / hours).toLong() else null
+    val paid = sheet.totals(from, to) { it.billingStatus == com.timewatch.shared.model.BillingStatus.Paid }
+    val unpaid = sheet.totals(from, to) { it.billingStatus != com.timewatch.shared.model.BillingStatus.Paid }
+    val workedDays = (generateSequence(from) { it.plus(1, DateTimeUnit.DAY) }.takeWhile { it < to && it <= today })
+        .count { sheet.worked(it, it.plus(1, DateTimeUnit.DAY)) > Duration.ZERO }
 
-    // Bars are split by billing status: paid (green) at the bottom, then invoiced (yellow), then not invoiced (red).
-    fun bar(label: String, r: TimeRange): Bar {
-        val from = periods.dateOf(r.start)
-        val to = periods.dateOf(r.end)
-        val parts = listOf(BillingStatus.Paid, BillingStatus.Invoiced, BillingStatus.Unbilled).map { s ->
-            s.color() to sheet.worked(from, to) { it.billingStatus == s }
+    // Per client, largest share of hours first.
+    val byClient = remember(sheet, from, to, catalog) {
+        inPeriod.map { it.work.clientId }.distinct().map { id ->
+            val t = sheet.totals(from, to) { it.work.clientId == id }
+            ClientShare(catalog.client(id)?.name ?: "No client", id, t.worked, t.amountCents ?: 0)
+        }.sortedByDescending { it.worked }.mapIndexed { i, s ->
+            s.copy(color = if (s.id == null) NoClientColor else ClientColors[i % ClientColors.size])
         }
-        return Bar(label, parts.fold(Duration.ZERO) { t, p -> t + p.second }, parts)
     }
 
-    val monthRange = periods.month(today)
-    val monthDays = generateSequence(periods.monthStart(today)) { it.plus(1, DateTimeUnit.DAY) }
-        .takeWhile { it <= today }
-        .map { total(periods.day(it)) }
-        .toList()
-    val workedDays = monthDays.count { it > Duration.ZERO }
-    val average = if (workedDays == 0) Duration.ZERO else monthDays.fold(Duration.ZERO, Duration::plus) / workedDays
-
+    // Bars: paid at the bottom (overtime part blue), then invoiced, then not invoiced.
+    fun bar(label: String, start: LocalDate, end: LocalDate): Bar {
+        val t = sheet.totals(start, end)
+        return Bar(
+            label, t.worked,
+            listOf(
+                StatusColors.Paid to t.paid - t.paidOvertime,
+                StatusColors.PaidOvertime to t.paidOvertime,
+                StatusColors.Invoiced to t.invoiced,
+                StatusColors.Unbilled to t.unbilled,
+            ),
+        )
+    }
     val last7 = (6 downTo 0).map { back ->
         val d = today.minus(back, DateTimeUnit.DAY)
-        bar(Fmt.weekday(d), periods.day(d))
+        bar(Fmt.weekday(d), d, d.plus(1, DateTimeUnit.DAY))
     }
     val weeks = (0 until WEEKS_SHOWN).map { i ->
         val start = firstWeekStart.plus(i, DateTimeUnit.WEEK)
-        bar(Fmt.monthDay(start), periods.week(start))
+        bar(Fmt.monthDay(start), start, start.plus(1, DateTimeUnit.WEEK))
     }
     val months = (1..12).map { m ->
         val first = LocalDate(today.year, m, 1)
-        bar(Fmt.monthShort(first).take(3), periods.month(first))
+        bar(Fmt.monthShort(first).take(3), first, first.plus(1, DateTimeUnit.MONTH))
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Statistics", style = MaterialTheme.typography.headlineSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile("This week", total(periods.week(today)), Modifier.weight(1f))
-            StatTile("Last week", total(periods.week(today.minus(1, DateTimeUnit.WEEK))), Modifier.weight(1f))
+        // Hours and money of the four usual periods, as one compact table.
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                listOf(
+                    "This week" to (thisWeekStart to thisWeekStart.plus(1, DateTimeUnit.WEEK)),
+                    "Last week" to (thisWeekStart.minus(1, DateTimeUnit.WEEK) to thisWeekStart),
+                    "This month" to periods.monthStart(today).let { it to it.plus(1, DateTimeUnit.MONTH) },
+                    "This year" to (yearStart to LocalDate(today.year + 1, 1, 1)),
+                ).forEach { (label, r) ->
+                    val t = sheet.totals(r.first, r.second)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        Num(t.worked.formatHm(), Modifier.width(80.dp))
+                        Num(formatMoney(t.amountCents ?: 0, currency), Modifier.width(110.dp))
+                    }
+                }
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile("This month", total(monthRange), Modifier.weight(1f))
-            StatTile("This year", total(periods.year(today)), Modifier.weight(1f))
+
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            StatPeriod.entries.forEachIndexed { i, p ->
+                SegmentedButton(
+                    selected = p == period,
+                    onClick = { period = p },
+                    shape = SegmentedButtonDefaults.itemShape(i, StatPeriod.entries.size, MaterialTheme.shapes.small),
+                    icon = {},
+                ) { Text(p.label, maxLines = 1) }
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile("Days worked (month)", workedDays.toString(), Modifier.weight(1f))
-            StatTile("Avg per day worked", average.formatHm(), Modifier.weight(1f))
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row {
+                    Cell("Total", "${totals.worked.formatHm()}\n${formatMoney(amount, currency)}", Modifier.weight(1f))
+                    Cell("Effective hourly", effective?.let { formatMoney(it, currency) + "/h" } ?: "—", Modifier.weight(1f))
+                    Cell("Days worked", workedDays.toString() + if (workedDays > 0) "\n${(totals.worked / workedDays).formatHm()} avg" else "", Modifier.weight(1f))
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                Row {
+                    Cell("Paid", "${paid.worked.formatHm()}\n${formatMoney(paid.amountCents ?: 0, currency)}", Modifier.weight(1f), StatusColors.Paid)
+                    Cell("Unpaid", "${unpaid.worked.formatHm()}\n${formatMoney(unpaid.amountCents ?: 0, currency)}", Modifier.weight(1f), StatusColors.Unbilled)
+                    Cell("Paid overtime", paid.paidOvertime.formatHm(), Modifier.weight(1f), StatusColors.PaidOvertime)
+                }
+            }
         }
+
+        if (byClient.isNotEmpty()) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Share by client · ${period.label.lowercase()}", style = MaterialTheme.typography.titleSmall)
+                    Text("Outer ring: hours · inner ring: dollars", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        NestedRings(
+                            outer = byClient.map { it.color to it.worked.toDouble(DurationUnit.SECONDS) },
+                            inner = byClient.map { it.color to it.cents.toDouble() },
+                            size = 200.dp,
+                        )
+                    }
+                    byClient.forEach { s ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(12.dp).background(s.color))
+                            Text(s.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                            Num("${s.worked.formatHm()} ${percent(s.worked.toDouble(DurationUnit.SECONDS), totals.worked.toDouble(DurationUnit.SECONDS))}", Modifier.width(110.dp), small = true)
+                            Num("${formatMoney(s.cents, currency)} ${percent(s.cents.toDouble(), amount.toDouble())}", Modifier.width(120.dp), small = true)
+                        }
+                    }
+                }
+            }
+        }
+
         StatusLegend()
         ChartCard("Last 7 days", last7)
         ChartCard("Last $WEEKS_SHOWN weeks", weeks)
@@ -120,22 +221,79 @@ fun StatsScreen() {
     }
 }
 
+private data class ClientShare(val name: String, val id: String?, val worked: Duration, val cents: Long, val color: Color = NoClientColor)
+
+private fun percent(part: Double, whole: Double) = if (whole <= 0) "" else "${kotlin.math.round(part / whole * 100).toInt()}%"
+
+@Composable
+private fun Num(text: String, modifier: Modifier, small: Boolean = false) {
+    Text(
+        text,
+        style = (if (small) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium).copy(fontFeatureSettings = "tnum"),
+        fontWeight = if (small) null else FontWeight.SemiBold,
+        textAlign = TextAlign.End,
+        maxLines = 1,
+        modifier = modifier,
+    )
+}
+
+/** A small label over a value; [accent] colors the label. */
+@Composable
+private fun Cell(label: String, value: String, modifier: Modifier, accent: Color? = null) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = accent ?: MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (accent != null) FontWeight.Bold else null)
+        Text(value, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
+    }
+}
+
+/** Two rings, one inside the other, each split by the shares given (color to value). */
+@Composable
+private fun NestedRings(outer: List<Pair<Color, Double>>, inner: List<Pair<Color, Double>>, size: Dp) {
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    Canvas(Modifier.size(size)) {
+        val stroke = this.size.minDimension * 0.13f
+        val gap = stroke * 0.35f
+        fun ring(parts: List<Pair<Color, Double>>, inset: Float) {
+            val topLeft = Offset(inset + stroke / 2, inset + stroke / 2)
+            val arcSize = Size(this.size.width - 2 * inset - stroke, this.size.height - 2 * inset - stroke)
+            val total = parts.sumOf { it.second }
+            if (total <= 0) {
+                drawArc(track, 0f, 360f, false, topLeft, arcSize, style = Stroke(stroke))
+                return
+            }
+            var startAngle = -90f
+            parts.forEach { (color, v) ->
+                val sweep = (v / total * 360).toFloat()
+                if (sweep > 0f) drawArc(color, startAngle, sweep, false, topLeft, arcSize, style = Stroke(stroke))
+                startAngle += sweep
+            }
+        }
+        ring(outer, 0f)
+        ring(inner, stroke + gap)
+    }
+}
+
 @Composable
 private fun ChartCard(title: String, bars: List<Bar>) {
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 8.dp))
-            BarChart(bars)
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 6.dp))
+            BarChart(bars, chartHeight = 120)
         }
     }
 }
 
 @Composable
 private fun StatusLegend() {
-    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        listOf(BillingStatus.Paid to "Paid", BillingStatus.Invoiced to "Invoiced (pending)", BillingStatus.Unbilled to "Not invoiced").forEach { (s, label) ->
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf(
+            StatusColors.Paid to "Paid",
+            StatusColors.PaidOvertime to "Paid overtime",
+            StatusColors.Invoiced to "Invoiced",
+            StatusColors.Unbilled to "Not invoiced",
+        ).forEach { (color, label) ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(12.dp).background(s.color()))
+                Box(Modifier.size(12.dp).background(color))
                 Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
             }
         }

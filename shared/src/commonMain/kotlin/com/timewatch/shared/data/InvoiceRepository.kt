@@ -5,6 +5,8 @@ import app.cash.sqldelight.coroutines.mapToList
 import com.timewatch.shared.db.TimewatchDatabase
 import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.Invoice
+import com.timewatch.shared.model.InvoiceExtras
+import com.timewatch.shared.model.InvoiceItem
 import com.timewatch.shared.model.TimeEntry
 import com.timewatch.shared.model.nextInvoiceNumber
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +45,22 @@ class InvoiceRepository(
             rows.map { it.toModel(byEntry[it.id].orEmpty()) }
         }
 
+    suspend fun get(id: String): Invoice? = withContext(ioContext) {
+        db.invoiceQueries.selectById(id).executeAsOneOrNull()?.toModel()
+    }
+
+    /** The extra line items of [invoiceId], in order, with the tax it was made with. */
+    suspend fun extras(invoice: Invoice, taxName: String): InvoiceExtras = withContext(ioContext) {
+        InvoiceExtras(
+            items = db.invoiceItemQueries.selectForInvoice(invoice.id).executeAsList().map {
+                InvoiceItem(it.description, it.quantity_thousandths, it.unit_cents, it.markup_thousandths, it.taxable != 0L)
+            },
+            taxRateId = invoice.taxRateId,
+            taxName = taxName,
+            taxPercentThousandths = invoice.taxPercentThousandths,
+        )
+    }
+
     suspend fun suggestNumber(accountId: String): String = withContext(ioContext) {
         nextInvoiceNumber(db.invoiceQueries.selectNumbers(accountId).executeAsList())
     }
@@ -63,9 +81,14 @@ class InvoiceRepository(
         totalCents: Long?,
         showAmounts: Boolean,
         showNotes: Boolean,
+        extras: InvoiceExtras = InvoiceExtras(),
     ): String = withContext(ioContext) {
+        extras.items.forEach { item ->
+            if (item.description.isBlank()) throw TimeTrackingException("Every line item needs a description.")
+            if (item.quantityThousandths <= 0) throw TimeTrackingException("\"${item.description}\" needs a quantity above 0.")
+        }
         val clean = number.trim().ifEmpty { throw TimeTrackingException("Enter an invoice number.") }
-        if (entryIds.isEmpty()) throw TimeTrackingException("There are no entries to invoice.")
+        if (entryIds.isEmpty() && extras.items.isEmpty()) throw TimeTrackingException("There is nothing to invoice.")
         val now = clock.now()
         db.transactionWithResult {
             if (db.invoiceQueries.selectAll(accountId).executeAsList().any { it.number.equals(clean, ignoreCase = true) }) {
@@ -74,8 +97,19 @@ class InvoiceRepository(
             val id = newId()
             db.invoiceQueries.insert(
                 id, accountId, clientId, clean, issuedOn.toString(), periodFrom?.toString(), periodTo?.toString(),
-                worked.inWholeMinutes, totalCents, "invoiced", showAmounts.toLong(), showNotes.toLong(), "", null, now.ms, now.ms,
+                worked.inWholeMinutes,
+                if (totalCents == null && extras.isEmpty) null else (totalCents ?: 0) + extras.itemsCents + extras.taxCents,
+                "invoiced", showAmounts.toLong(), showNotes.toLong(), "", null, now.ms, now.ms,
             )
+            extras.items.forEachIndexed { i, item ->
+                db.invoiceItemQueries.insert(
+                    newId(), accountId, id, i.toLong(), item.description.trim(), item.quantityThousandths, item.unitCents,
+                    item.markupThousandths, item.taxable.toLong(), item.amountCents, now.ms, now.ms,
+                )
+            }
+            if (!extras.isEmpty || extras.taxPercentThousandths != null) {
+                db.invoiceQueries.setExtras(extras.itemsCents, extras.taxRateId, extras.taxPercentThousandths, extras.taxCents, now.ms, id)
+            }
             entryIds.chunked(500).forEach { db.timeEntryQueries.updateInvoice(id, now.ms, it) }
             val notPaid = entryIds.chunked(500).flatMap { db.timeEntryQueries.selectByIds(it).executeAsList() }
                 .filter { it.billing_status != BillingStatus.Paid.dbValue }.map { it.id }
@@ -110,6 +144,7 @@ class InvoiceRepository(
             val rows = db.timeEntryQueries.selectForInvoice(invoiceId).executeAsList()
             db.timeEntryQueries.clearInvoice(now.ms, invoiceId)
             entries.applyStatus(rows.filter { it.billing_status != BillingStatus.Paid.dbValue }.map { it.id }, BillingStatus.Unbilled, now)
+            db.invoiceItemQueries.softDeleteForInvoice(now.ms, invoiceId)
             db.invoiceQueries.softDelete(now.ms, invoiceId)
         }
     }
@@ -133,4 +168,8 @@ internal fun com.timewatch.shared.db.Invoice.toModel() = Invoice(
     checkNumber = check_number,
     paidNote = paid_note,
     paidOn = paid_on?.let(LocalDate::parse),
+    itemsCents = items_cents,
+    taxRateId = tax_rate_id,
+    taxPercentThousandths = tax_percent_thousandths,
+    taxCents = tax_cents,
 )

@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
@@ -24,9 +28,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.ui.graphics.Color
 import com.timewatch.shared.model.BillingStatus
 import androidx.compose.material3.OutlinedTextField
@@ -92,12 +93,20 @@ fun EntryEditor(
     val initialBreak = existing?.let { e -> e.breakMinutes + e.pauses.filter { it.end != null }.sumOf { (it.end!! - it.start).inWholeMinutes }.toInt() } ?: 0
     var breakMinutes by remember { mutableStateOf(initialBreak) }
     var work by remember { mutableStateOf(existing?.work ?: newWork) }
-    var status by remember { mutableStateOf(existing?.billingStatus ?: BillingStatus.Unbilled) }
     var milesText by remember { mutableStateOf(existing?.mileageTenths?.takeIf { it > 0 }?.let(::formatMiles) ?: "") }
     val mileageTenths = parseMilesToTenths(milesText)
     var mileageRateId by remember { mutableStateOf(existing?.mileageRateId ?: catalog.activeMileageRates.singleOrNull()?.id) }
     val now = rememberNow(1.seconds).value
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmLocked by remember { mutableStateOf(false) }
+    var overlapWith by remember { mutableStateOf<TimeEntry?>(null) }
+    var invoiceNumber by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(existing?.invoiceId) { invoiceNumber = existing?.invoiceId?.let { vm.invoice(it)?.number } }
+    val locked = existing != null && existing.billingStatus != BillingStatus.Unbilled
+    fun save(allowOverlap: Boolean) = vm.save(
+        existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, breakMinutes,
+        Mileage(mileageTenths ?: 0, mileageRateId), allowOverlap, onOverlap = { overlapWith = it }, onSaved = onClose,
+    )
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -166,16 +175,19 @@ fun EntryEditor(
                     label = { Text("Note") },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    BillingStatus.entries.forEachIndexed { i, s ->
-                        SegmentedButton(
-                            selected = s == status,
-                            onClick = { status = s },
-                            shape = SegmentedButtonDefaults.itemShape(i, BillingStatus.entries.size, MaterialTheme.shapes.small),
-                            colors = SegmentedButtonDefaults.colors(activeContainerColor = s.color(), activeContentColor = Color.Black),
-                            icon = {},
-                        ) { Text(if (s == BillingStatus.Unbilled) "Unbilled" else s.label, maxLines = 1) }
-                    }
+                // Status comes from invoices: making an invoice marks its entries invoiced, paying it marks them paid.
+                val status = existing?.billingStatus ?: BillingStatus.Unbilled
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(12.dp).background(status.color()))
+                    Text(
+                        when {
+                            status == BillingStatus.Unbilled -> "Not invoiced"
+                            invoiceNumber != null -> "${status.label} on invoice $invoiceNumber"
+                            else -> status.label
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
                 }
             }
         },
@@ -187,28 +199,47 @@ fun EntryEditor(
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text("Cancel") }
-                TextButton(enabled = mileageTenths != null, onClick = {
-                vm.save(
-                    existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, status, breakMinutes,
-                    Mileage(mileageTenths ?: 0, mileageRateId), onSaved = onClose,
-                )
-                }) { Text("Save") }
+                TextButton(enabled = mileageTenths != null, onClick = { if (locked) confirmLocked = true else save(false) }) { Text("Save") }
             }
         },
     )
 
     if (confirmDelete && existing != null) {
+        ConfirmDeleteDialog(
+            title = "Delete this entry?",
+            text = "${Fmt.dayLong(initialStart.date)}, ${Fmt.time(initialStart.time)}" +
+                if (locked) "\nIt is ${existing.billingStatus.label.lowercase()}${invoiceNumber?.let { " on invoice $it" }.orEmpty()}." else "",
+            onConfirm = { confirmDelete = false; vm.delete(existing.id, onDeleted = onClose) },
+            onDismiss = { confirmDelete = false },
+        )
+    }
+    if (confirmLocked && existing != null) {
         AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete this entry?") },
-            text = { Text("${Fmt.dayLong(initialStart.date)}, ${Fmt.time(initialStart.time)}") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    vm.delete(existing.id, onDeleted = onClose)
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            onDismissRequest = { confirmLocked = false },
+            title = { Text("Edit ${existing.billingStatus.label.lowercase()} entry?") },
+            text = {
+                Text(
+                    "This entry is ${existing.billingStatus.label.lowercase()}${invoiceNumber?.let { " on invoice $it" }.orEmpty()}. " +
+                        if (existing.billingStatus == BillingStatus.Paid) "Saving changes what it was paid at to match the new times." else "The saved invoice total won't change.",
+                )
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { confirmLocked = false; save(false) }) { Text("Save anyway") } },
+            dismissButton = { TextButton(onClick = { confirmLocked = false }) { Text("Cancel") } },
+        )
+    }
+    overlapWith?.let { other ->
+        AlertDialog(
+            onDismissRequest = { overlapWith = null },
+            title = { Text("Overlapping entry") },
+            text = {
+                Text(
+                    "This overlaps ${Fmt.dayShort(other.start.toLocalDateTime(timeZone).date)} ${Fmt.time(other.start, timeZone)} – " +
+                        "${other.end?.let { Fmt.time(it, timeZone) } ?: "now"}${catalog.client(other.work.clientId)?.let { " (${it.name})" }.orEmpty()}. " +
+                        "Overlapping time is counted twice in totals.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { overlapWith = null; save(true) }) { Text("Save anyway") } },
+            dismissButton = { TextButton(onClick = { overlapWith = null }) { Text("Go back") } },
         )
     }
 }

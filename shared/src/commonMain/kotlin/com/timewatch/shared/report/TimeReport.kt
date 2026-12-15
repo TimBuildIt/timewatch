@@ -59,7 +59,12 @@ data class TimeReport(
 }
 
 /** What an exported invoice/timesheet shows. */
-data class ExportOptions(val showAmounts: Boolean = true, val showNotes: Boolean = true)
+/** How to export, plus an invoice's line items and tax, which are listed after the time. */
+data class ExportOptions(
+    val showAmounts: Boolean = true,
+    val showNotes: Boolean = true,
+    val extras: com.timewatch.shared.model.InvoiceExtras = com.timewatch.shared.model.InvoiceExtras(),
+)
 
 object ReportBuilder {
     /**
@@ -145,6 +150,20 @@ object CsvExporter {
             if (money) report.totalAmountCents?.let { formatMoney(it, currency) }.orEmpty() else null,
             "", if (options.showNotes) "" else null,
         )
+        val extras = options.extras
+        if (extras.items.isNotEmpty() || extras.taxCents > 0) {
+            appendLine()
+            line("Item", "Quantity", "Unit price", "Markup", "Taxable", "Amount")
+            extras.items.forEach { i ->
+                line(
+                    i.description, com.timewatch.shared.model.formatThousandths(i.quantityThousandths), formatMoney(i.unitCents, currency),
+                    if (i.markupThousandths > 0) com.timewatch.shared.model.formatPercent(i.markupThousandths) else "",
+                    if (i.taxable) "Yes" else "", formatMoney(i.amountCents, currency),
+                )
+            }
+            if (extras.taxCents > 0) line(extras.taxLabel(), "", "", "", "", formatMoney(extras.taxCents, currency))
+            line("Invoice total", "", "", "", "", formatMoney((report.totalAmountCents ?: 0) + extras.itemsCents + extras.taxCents, currency))
+        }
     }
 
     private fun escape(value: String): String =

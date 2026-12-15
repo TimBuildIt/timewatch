@@ -13,6 +13,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.filled.FilterAltOff
+import com.timewatch.shared.time.TimeRange
+import kotlinx.datetime.Instant
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -101,6 +111,9 @@ fun RecordsScreen() {
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var pickRange by remember { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    /** A change to selected entries that include invoiced or paid ones: asks first. */
+    var lockedAction by remember { mutableStateOf<LockedAction?>(null) }
     var bulkEditing by remember { mutableStateOf(false) }
     var confirmBulkDelete by remember { mutableStateOf(false) }
     val selecting = selectedIds.isNotEmpty()
@@ -120,7 +133,7 @@ fun RecordsScreen() {
     // Load from the start of the week so weekly overtime is counted correctly.
     val loadFrom = periods.weekStart(minOf(visibleFrom, selection?.start ?: visibleFrom))
     val loadTo = maxOf(visibleTo, selection?.endInclusive?.plus(1, DateTimeUnit.DAY) ?: visibleTo)
-    val loadRange = remember(loadFrom, loadTo, periods) { periods.dates(loadFrom, loadTo) }
+    val loadRange = remember(loadFrom, loadTo, periods, showAll) { if (showAll) ALL_TIME else periods.dates(loadFrom, loadTo) }
     val entries by remember(loadRange) { vm.observe(loadRange) }.collectAsStateWithLifecycle(emptyList())
     val sheet = remember(entries, now, catalog, periods) { vm.timesheet(entries, now, catalog) }
 
@@ -130,10 +143,14 @@ fun RecordsScreen() {
             (taskFilter.isEmpty() || e.work.taskId in taskFilter) &&
             (statusFilter.isEmpty() || e.billingStatus.name in statusFilter)
     }
-    val daily = remember(sheet, clientFilter, projectFilter, taskFilter, statusFilter) { sheet.daily(matches) }
+    val dayTotals = remember(sheet, clientFilter, projectFilter, taskFilter, statusFilter) { sheet.dayTotals(matches) }
+    val daily = remember(dayTotals) { dayTotals.mapValues { it.value.worked } }
 
-    val listFrom = selection?.start ?: visibleFrom
-    val listToExclusive = selection?.endInclusive?.plus(1, DateTimeUnit.DAY) ?: visibleTo
+    // "All" lists every matching entry; otherwise the selected days or the visible calendar period.
+    val allDays = if (showAll) daily.keys.filter { daily.getValue(it) > Duration.ZERO } else emptyList()
+    val listFrom = if (showAll) allDays.minOrNull() ?: visibleFrom else selection?.start ?: visibleFrom
+    val listToExclusive = if (showAll) (allDays.maxOrNull() ?: visibleFrom).plus(1, DateTimeUnit.DAY)
+        else selection?.endInclusive?.plus(1, DateTimeUnit.DAY) ?: visibleTo
     val listed = sheet.entries(listFrom, listToExclusive, matches)
     val total = sheet.worked(listFrom, listToExclusive, matches)
     val amount = sheet.amount(listFrom, listToExclusive, matches)
@@ -162,6 +179,7 @@ fun RecordsScreen() {
     }
 
     fun select(from: LocalDate?, to: LocalDate?) {
+        showAll = false
         selStart = from?.toString()
         selEnd = to?.toString()
     }
@@ -186,7 +204,7 @@ fun RecordsScreen() {
         }
     }
 
-    val days = CalendarDays(periods, today, daily, selection, ::tap)
+    val days = CalendarDays(periods, today, dayTotals, selection, settings.currency, ::tap)
     val title = when (mode) {
         CalendarMode.Week -> "${Fmt.dayShort(visibleFrom)} – ${Fmt.dayShort(visibleTo.minus(1, DateTimeUnit.DAY))}"
         CalendarMode.Month -> Fmt.monthYear(visibleFrom)
@@ -201,19 +219,39 @@ fun RecordsScreen() {
         .filter { t -> (projectFilter.isEmpty() || t.projectId == null || t.projectId in projectFilter) && (t.projectId == null || projectOptions.any { it.id == t.projectId }) }
         .map { t -> PickerOption(t.id, catalog.project(t.projectId)?.let { "${t.name} · ${it.name}" } ?: t.name) }
 
+    val listState = rememberLazyListState()
+    // A blank space at the end, just tall enough that the date row and filters can always be scrolled to the top.
+    var fillerPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo }.collect { info ->
+            val anchor = info.visibleItemsInfo.firstOrNull { it.index == DATE_ROW_INDEX } ?: return@collect
+            val filler = info.visibleItemsInfo.lastOrNull()?.takeIf { it.index == info.totalItemsCount - 1 }
+            fillerPx = if (filler == null) 0
+                else (info.viewportSize.height - info.afterContentPadding - (filler.offset - anchor.offset)).coerceAtLeast(0)
+        }
+    }
+    val density = LocalDensity.current
+
+    fun guard(title: String, action: (List<String>) -> Unit) {
+        val chosen = entries.filter { it.id in selectedIds }
+        val locked = chosen.count { it.billingStatus != BillingStatus.Unbilled }
+        if (locked == 0) action(selectedIds)
+        else lockedAction = LockedAction(title, selectedIds, chosen.filter { it.billingStatus == BillingStatus.Unbilled }.map { it.id }, locked, action)
+    }
+
     Column(Modifier.fillMaxSize()) {
     if (selecting) {
         SelectionBar(
             count = selectedIds.size,
             onClose = { selectedIds = emptyList() },
             onSelectAll = { selectedIds = (selectedIds + listed.filter { it.end != null }.map { it.id }).distinct() },
-            onStatus = { s -> vm.setBillingStatus(selectedIds, s) },
+            onStatus = { s -> guard("Mark ${s.label.lowercase()}") { ids -> vm.setBillingStatus(ids, s) } },
             onEdit = { bulkEditing = true },
             onDelete = { confirmBulkDelete = true },
         )
     }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+        LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
             item {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     CalendarMode.entries.forEachIndexed { i, m ->
@@ -267,10 +305,10 @@ fun RecordsScreen() {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FilterChip(
-                        selected = selection != null,
+                        selected = selection != null || showAll,
                         onClick = { pickRange = true },
                         leadingIcon = { Icon(Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        label = { Text(rangeLabel(listFrom..listToExclusive.minus(1, DateTimeUnit.DAY)), maxLines = 1) },
+                        label = { Text(if (showAll && allDays.isEmpty()) "No entries" else rangeLabel(listFrom..listToExclusive.minus(1, DateTimeUnit.DAY)), maxLines = 1) },
                         trailingIcon = if (selection != null) ({
                             Icon(
                                 Icons.Filled.Close,
@@ -278,8 +316,13 @@ fun RecordsScreen() {
                                 modifier = Modifier.size(18.dp).clickable { select(null, null) },
                             )
                         }) else null,
-                        modifier = Modifier.weight(1f),
                     )
+                    FilterChip(
+                        selected = showAll,
+                        onClick = { if (showAll) showAll = false else { select(null, null); showAll = true } },
+                        label = { Text("All") },
+                    )
+                    Spacer(Modifier.weight(1f))
                     FilterMenuChip(
                         "Sort",
                         SortOrder.entries.map { PickerOption(it.name, it.label) },
@@ -303,6 +346,10 @@ fun RecordsScreen() {
                     MultiFilterChip("Project", projectOptions, projectFilter) { projectFilter = it }
                     MultiFilterChip("Task", taskOptions, taskFilter) { taskFilter = it }
                     MultiFilterChip("Status", BillingStatus.entries.map { PickerOption(it.name, it.label) }, statusFilter) { statusFilter = it }
+                    val filtered = clientFilter.isNotEmpty() || projectFilter.isNotEmpty() || taskFilter.isNotEmpty() || statusFilter.isNotEmpty()
+                    IconButton(enabled = filtered, onClick = {
+                        clientFilter = emptyList(); projectFilter = emptyList(); taskFilter = emptyList(); statusFilter = emptyList()
+                    }) { Icon(Icons.Filled.Close, contentDescription = "Clear all filters") }
                 }
             }
             item {
@@ -358,6 +405,7 @@ fun RecordsScreen() {
                     HorizontalDivider(Modifier.padding(start = 5.dp), color = MaterialTheme.colorScheme.surfaceVariant)
                 }
             }
+            item(key = "filler") { Spacer(Modifier.height(with(density) { fillerPx.toDp() })) }
         }
         if (!selecting) FloatingActionButton(
             onClick = { editing = EditTarget.New },
@@ -371,14 +419,24 @@ fun RecordsScreen() {
     if (bulkEditing) {
         val chosen = entries.filter { it.id in selectedIds }
         BulkEditDialog(chosen, catalog, settings.currency, onApply = { edit ->
-            vm.bulkEdit(selectedIds, edit) { bulkEditing = false }
+            bulkEditing = false
+            guard("Change entries") { ids -> vm.bulkEdit(ids, edit) {} }
         }, onDismiss = { bulkEditing = false })
     }
     if (confirmBulkDelete) {
         ConfirmDeleteMany(selectedIds.size, onConfirm = {
             confirmBulkDelete = false
-            vm.deleteAll(selectedIds) { selectedIds = emptyList() }
+            guard("Delete entries") { ids -> vm.deleteAll(ids) { selectedIds = emptyList() } }
         }, onDismiss = { confirmBulkDelete = false })
+    }
+
+    lockedAction?.let { a ->
+        LockedEntriesDialog(
+            a.title, a.lockedCount, a.unlockedIds.size,
+            onAll = { lockedAction = null; a.run(a.allIds) },
+            onUninvoicedOnly = { lockedAction = null; a.run(a.unlockedIds) },
+            onDismiss = { lockedAction = null },
+        )
     }
 
     if (pickRange) {
@@ -401,6 +459,13 @@ fun RecordsScreen() {
         )
     }
 }
+
+/** Index of the date-range row in the list (segmented buttons, title, calendar, hint, then it). */
+private const val DATE_ROW_INDEX = 4
+
+private val ALL_TIME = TimeRange(Instant.parse("1970-01-01T00:00:00Z"), Instant.parse("2200-01-01T00:00:00Z"))
+
+private class LockedAction(val title: String, val allIds: List<String>, val unlockedIds: List<String>, val lockedCount: Int, val run: (List<String>) -> Unit)
 
 private fun rangeLabel(range: ClosedRange<LocalDate>): String =
     if (range.start == range.endInclusive) Fmt.dayShort(range.start)

@@ -190,6 +190,11 @@ private fun UnitsPage(settings: AppSettings, store: SettingsStore) {
 private fun TimerPage(settings: AppSettings, store: SettingsStore) {
     SwitchRow("Confirm before stopping the timer", null, settings.confirmStop) { v -> store.update { it.copy(confirmStop = v) } }
     Hint("\"Punch out\" just stops the timer. \"Punch out & edit\" (next to Pause) stops it and opens the entry.")
+    SwitchRow(
+        "Timer notification",
+        "While the timer runs: client, project, task, time worked, break, Pause and Stop",
+        settings.timerNotification,
+    ) { v -> store.update { it.copy(timerNotification = v) } }
     Section("Swipe an entry on Home to the left")
     DropdownSetting(SwipeAction.entries, settings.swipeLeft, { it.label }) { a -> store.update { it.copy(swipeLeft = a) } }
     Section("Swipe an entry on Home to the right")
@@ -260,20 +265,22 @@ private fun BackupPage(container: AppContainer) {
             onDismissRequest = { wipeStep = 0 },
             title = { Text("Wipe all data?") },
             text = { Text("Every entry, client, project, rate and invoice on this phone will be erased. Export a backup first if you might want it back.") },
-            confirmButton = { TextButton(onClick = { wipeStep = 2 }) { Text("Continue", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { wipeStep = 0 }) { Text("Cancel") } },
+            confirmButton = {
+                com.timewatch.app.ui.components.DialogButtonRow(onDelete = { wipeStep = 2 }, deleteLabel = "Continue") {
+                    TextButton(onClick = { wipeStep = 0 }) { Text("Cancel") }
+                }
+            },
         )
         2 -> AlertDialog(
             onDismissRequest = { wipeStep = 0 },
             title = { Text("Are you really sure?") },
             text = { Text("This is the last step. All data will be erased and the app will restart.") },
             confirmButton = {
-                TextButton(onClick = {
-                    wipeStep = 0
-                    scope.launch { container.runAction { container.backup.wipe() } }
-                }) { Text("Erase everything", color = MaterialTheme.colorScheme.error) }
+                com.timewatch.app.ui.components.DialogButtonRow(
+                    onDelete = { wipeStep = 0; scope.launch { container.runAction { container.backup.wipe() } } },
+                    deleteLabel = "Erase everything",
+                ) { TextButton(onClick = { wipeStep = 0 }) { Text("Keep my data") } }
             },
-            dismissButton = { TextButton(onClick = { wipeStep = 0 }) { Text("Keep my data") } },
         )
     }
 
@@ -283,12 +290,11 @@ private fun BackupPage(container: AppContainer) {
             title = { Text("Replace all data?") },
             text = { Text("Everything on this phone will be replaced by the backup. A copy of the current data is kept inside the app. The app will restart.") },
             confirmButton = {
-                TextButton(onClick = {
-                    pendingImport = null
-                    scope.launch { container.runAction { container.backup.importFrom(uri) } }
-                }) { Text("Replace", color = MaterialTheme.colorScheme.error) }
+                com.timewatch.app.ui.components.DialogButtonRow(
+                    onDelete = { pendingImport = null; scope.launch { container.runAction { container.backup.importFrom(uri) } } },
+                    deleteLabel = "Replace",
+                ) { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } }
             },
-            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } },
         )
     }
 }

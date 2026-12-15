@@ -24,6 +24,11 @@ data class Invoice(
     val checkNumber: String = "",
     val paidNote: String = "",
     val paidOn: LocalDate? = null,
+    /** Extra line items and tax; [totalCents] includes both. */
+    val itemsCents: Long = 0,
+    val taxRateId: String? = null,
+    val taxPercentThousandths: Long? = null,
+    val taxCents: Long = 0,
 ) {
     /** Same colors as entries: yellow while waiting for payment, green once paid. */
     val status: BillingStatus get() = if (paid) BillingStatus.Paid else BillingStatus.Invoiced
