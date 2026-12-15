@@ -84,11 +84,20 @@ class InvoiceRepository(
         }
     }
 
-    /** Paid marks every entry on the invoice paid; unpaid puts them back to invoiced. */
-    suspend fun setPaid(invoiceId: String, paid: Boolean) = withContext(ioContext) {
+    /**
+     * Paid marks every entry on the invoice paid and records [checkNumber], [note] and [paidOn];
+     * unpaid puts the entries back to invoiced and clears those.
+     */
+    suspend fun setPaid(invoiceId: String, paid: Boolean, checkNumber: String = "", note: String = "", paidOn: LocalDate? = null) = withContext(ioContext) {
         val now = clock.now()
         db.transaction {
-            db.invoiceQueries.updateStatus(if (paid) "paid" else "invoiced", now.ms, invoiceId)
+            db.invoiceQueries.updatePaid(
+                if (paid) "paid" else "invoiced",
+                if (paid) checkNumber.trim() else "",
+                if (paid) note.trim() else "",
+                if (paid) paidOn?.toString() else null,
+                now.ms, invoiceId,
+            )
             val ids = db.timeEntryQueries.selectForInvoice(invoiceId).executeAsList().map { it.id }
             entries.applyStatus(ids, if (paid) BillingStatus.Paid else BillingStatus.Invoiced, now)
         }
@@ -121,4 +130,7 @@ internal fun com.timewatch.shared.db.Invoice.toModel() = Invoice(
     showAmounts = show_amounts != 0L,
     showNotes = show_notes != 0L,
     note = note,
+    checkNumber = check_number,
+    paidNote = paid_note,
+    paidOn = paid_on?.let(LocalDate::parse),
 )

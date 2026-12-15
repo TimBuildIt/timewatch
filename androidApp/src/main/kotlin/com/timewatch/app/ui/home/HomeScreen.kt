@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
@@ -46,6 +47,10 @@ import com.timewatch.app.ui.components.EditTarget
 import com.timewatch.app.ui.components.EntryEditor
 import com.timewatch.app.ui.components.EntryRow
 import com.timewatch.app.ui.components.StatTile
+import com.timewatch.app.ui.components.SwipeActionsRow
+import com.timewatch.app.SwipeAction
+import com.timewatch.shared.model.BillingStatus
+import com.timewatch.shared.model.TimeEntry
 import com.timewatch.app.ui.components.TimePickerDialogFor
 import com.timewatch.app.ui.components.WorkSelectors
 import com.timewatch.shared.time.formatHm
@@ -70,8 +75,17 @@ fun HomeScreen() {
     var pickFor by remember { mutableStateOf<PickFor?>(null) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var confirmStop by remember { mutableStateOf(false) }
-    fun stop(time: kotlinx.datetime.LocalTime?) = vm.punchOut(time) { stopped ->
-        if (settings.editAfterStop) editing = EditTarget.Existing(stopped)
+    var confirmDeleteOf by remember { mutableStateOf<TimeEntry?>(null) }
+    // "Punch out" only stops the timer; "Punch out & edit" also opens the finished entry.
+    fun stop(time: kotlinx.datetime.LocalTime?) = vm.punchOut(time)
+    fun stopAndEdit() = vm.punchOut(null) { stopped -> editing = EditTarget.Existing(stopped) }
+    fun swipe(entry: TimeEntry, action: SwipeAction) = when (action) {
+        SwipeAction.None -> Unit
+        SwipeAction.Delete -> confirmDeleteOf = entry
+        SwipeAction.Resume -> vm.resume(entry)
+        SwipeAction.MarkPaid -> entriesVm.setBillingStatus(listOf(entry.id), BillingStatus.Paid)
+        SwipeAction.MarkUnbilled -> entriesVm.setBillingStatus(listOf(entry.id), BillingStatus.Unbilled)
+        SwipeAction.MarkInvoiced -> entriesVm.setBillingStatus(listOf(entry.id), BillingStatus.Invoiced)
     }
 
     LazyColumn(
@@ -88,6 +102,7 @@ fun HomeScreen() {
                 onPunchOut = { if (settings.confirmStop) confirmStop = true else stop(null) },
                 onStoppedAt = { pickFor = PickFor.StoppedAt },
                 onTogglePause = vm::togglePause,
+                onPunchOutAndEdit = ::stopAndEdit,
             )
         }
         item {
@@ -129,7 +144,9 @@ fun HomeScreen() {
                 }
             }
             items(group.items, key = { it.entry.id }) { item ->
-                EntryRow(item, state.timeZone, catalog, settings.currency, onClick = { editing = EditTarget.Existing(item.entry) })
+                SwipeActionsRow(settings.swipeLeft, settings.swipeRight, { swipe(item.entry, it) }) {
+                    EntryRow(item, state.timeZone, catalog, settings.currency, onClick = { editing = EditTarget.Existing(item.entry) })
+                }
             }
         }
     }
@@ -152,6 +169,20 @@ fun HomeScreen() {
                 androidx.compose.material3.TextButton(onClick = { confirmStop = false; stop(null) }) { Text("Punch out") }
             },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmStop = false }) { Text("Keep working") } },
+        )
+    }
+    confirmDeleteOf?.let { entry ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDeleteOf = null },
+            title = { Text("Delete this entry?") },
+            text = { Text("${Fmt.time(entry.start, state.timeZone)} – ${entry.end?.let { Fmt.time(it, state.timeZone) } ?: "now"}") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmDeleteOf = null
+                    entriesVm.delete(entry.id) {}
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmDeleteOf = null }) { Text("Cancel") } },
         )
     }
     editing?.let { EntryEditor(it, entriesVm, catalogVm, catalog, settings.currency, state.timeZone, onClose = { editing = null }) }
@@ -213,6 +244,7 @@ private fun Controls(
     onPunchOut: () -> Unit,
     onStoppedAt: () -> Unit,
     onTogglePause: () -> Unit,
+    onPunchOutAndEdit: () -> Unit,
 ) {
     val running = state.running
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -245,16 +277,25 @@ private fun Controls(
             }
         }
         if (running != null) {
-            Button(
-                onClick = onTogglePause,
-                shape = MaterialTheme.shapes.small,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (running.isPaused) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
-                ),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) {
-                if (running.isPaused) ButtonContent(Icons.Filled.PlayArrow, "Resume work")
-                else ButtonContent(Icons.Filled.Pause, "Pause")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onPunchOutAndEdit,
+                    shape = MaterialTheme.shapes.small,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) { ButtonContent(Icons.Filled.EditNote, "Punch out & edit") }
+                Button(
+                    onClick = onTogglePause,
+                    shape = MaterialTheme.shapes.small,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (running.isPaused) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+                    ),
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) {
+                    if (running.isPaused) ButtonContent(Icons.Filled.PlayArrow, "Resume")
+                    else ButtonContent(Icons.Filled.Pause, "Pause")
+                }
             }
         }
     }

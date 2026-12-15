@@ -10,10 +10,18 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.timewatch.app.ui.Fmt
 import com.timewatch.shared.money.formatMoney
+import com.timewatch.shared.model.formatMiles
 import com.timewatch.shared.report.CsvExporter
 import com.timewatch.shared.report.ExportOptions
 import com.timewatch.shared.report.TimeReport
@@ -46,6 +54,22 @@ object ReportExporter {
             TimesheetPdf.write(report, currency, options, file)
             file to "application/pdf"
         }
+
+    /** Opens the Android print dialog for the report as a PDF. [context] must be an Activity. */
+    fun print(context: Context, report: TimeReport, currency: String, options: ExportOptions, onError: (String) -> Unit) {
+        try {
+            val file = File(reportsDir(context), "${baseName(report)}.pdf")
+            TimesheetPdf.write(report, currency, options, file)
+            val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
+            printManager.print(file.nameWithoutExtension, PdfFileAdapter(file), null)
+        } catch (e: IOException) {
+            Log.e("Timewatch", "Print failed", e)
+            onError("Couldn't prepare the document: ${e.message}")
+        } catch (e: RuntimeException) {
+            Log.e("Timewatch", "Print failed", e)
+            onError("Printing isn't available: ${e.message}")
+        }
+    }
 
     /** Renders the first [maxPages] pages of the PDF at [widthPx] for an on-screen preview. Call off the main thread. */
     fun renderPreview(context: Context, report: TimeReport, currency: String, options: ExportOptions, widthPx: Int, maxPages: Int = 3): PdfPreviewPages {
@@ -90,6 +114,28 @@ object ReportExporter {
         val client = report.clientName?.let { "_" + it.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-') }.orEmpty()
         report.invoiceNumber?.let { return "invoice_" + it.replace(Regex("[^A-Za-z0-9-]+"), "-") + client }
         return "timesheet${client}_${report.from}_${report.to}"
+    }
+}
+
+/** Hands an existing PDF file to the print framework. */
+private class PdfFileAdapter(private val file: File) : PrintDocumentAdapter() {
+    override fun onLayout(
+        oldAttributes: PrintAttributes?, newAttributes: PrintAttributes, cancel: CancellationSignal?,
+        callback: LayoutResultCallback, extras: Bundle?,
+    ) {
+        if (cancel?.isCanceled == true) return callback.onLayoutCancelled()
+        val info = PrintDocumentInfo.Builder(file.name).setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build()
+        callback.onLayoutFinished(info, oldAttributes != newAttributes)
+    }
+
+    override fun onWrite(pages: Array<out PageRange>, destination: ParcelFileDescriptor, cancel: CancellationSignal?, callback: WriteResultCallback) {
+        try {
+            file.inputStream().use { input -> java.io.FileOutputStream(destination.fileDescriptor).use { input.copyTo(it) } }
+            if (cancel?.isCanceled == true) callback.onWriteCancelled() else callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+        } catch (e: IOException) {
+            Log.e("Timewatch", "Print write failed", e)
+            callback.onWriteFailed(e.message)
+        }
     }
 }
 
@@ -190,7 +236,8 @@ private object TimesheetPdf {
             cell(named("Date"), Fmt.dayShort(r.date))
             cell(named("Start"), Fmt.time(r.start.time))
             cell(named("End"), end)
-            cell(work, listOf(r.client, r.project, r.task).filter { it.isNotBlank() }.joinToString(" · "))
+            val miles = if (r.mileageTenths > 0) "${formatMiles(r.mileageTenths)} mi" else ""
+            cell(work, listOf(r.client, r.project, r.task, miles).filter { it.isNotBlank() }.joinToString(" · "))
             if (options.showNotes) cell(note, r.note.replace('\n', ' '))
             cell(named("Worked"), r.worked.formatHm())
             cell(named("Hours"), r.worked.formatDecimalHours())
@@ -206,6 +253,10 @@ private object TimesheetPdf {
         if (report.overtime > Duration.ZERO) {
             y += ROW_H
             page.canvas.drawText("Includes overtime ${report.overtime.formatHm()} (${report.overtime.formatDecimalHours()} h)", MARGIN, y, text)
+        }
+        if (report.mileageTenths > 0) {
+            y += ROW_H
+            page.canvas.drawText("Includes ${formatMiles(report.mileageTenths)} miles (mileage is in the amounts)", MARGIN, y, text)
         }
         doc.finishPage(page)
 

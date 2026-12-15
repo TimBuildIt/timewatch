@@ -27,6 +27,7 @@ data class WorkPiece(
  *  - applies each entry's copy of its rate's [com.timewatch.shared.model.Overtime] rule, counting
  *    time on that rate per day and per week in chronological order;
  *  - prices regular time at the entry's recorded rate and overtime at the rule's percentage;
+ *  - adds the entry's mileage to its first day;
  *  - paid entries with a locked amount always show that amount.
  *
  * Weekly overtime depends on earlier days of the week, so pass every entry from the start of the
@@ -65,6 +66,10 @@ class Timesheet(
                 val percent = rule?.percent ?: 100
                 val amount = entry.hourlyRateCents?.let { cents -> price(worked - overtime, overtime, cents, percent) }
                 WorkPiece(entry, date, worked, overtime, amount)
+            }.let { list ->
+                // Miles are billed once, on the entry's first day.
+                val miles = entry.mileageCents ?: return@let list
+                list.mapIndexed { i, p -> if (i == 0) p.copy(amountCents = (p.amountCents ?: 0) + miles) else p }
             }
         }
         // Paid entries keep the amount they were paid at, shared over their days by worked time.

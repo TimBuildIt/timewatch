@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +58,9 @@ import com.timewatch.app.ui.components.EditTarget
 import com.timewatch.app.ui.components.EntryEditor
 import com.timewatch.app.ui.components.EntryRow
 import com.timewatch.app.ui.components.ExpandArrow
+import com.timewatch.app.ui.components.DateBox
+import androidx.compose.material3.OutlinedTextField
+import kotlinx.datetime.toLocalDateTime
 import com.timewatch.app.ui.components.color
 import com.timewatch.app.ui.rememberNow
 import com.timewatch.app.ui.runAction
@@ -166,6 +170,7 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showPreview by remember { mutableStateOf(false) }
+    var askPaid by remember { mutableStateOf(false) }
     val report = remember(entries, invoice, catalog, sheet) { invoiceReport(invoice, entries, catalog, sheet) }
     val options = ExportOptions(showAmounts = invoice.showAmounts, showNotes = invoice.showNotes)
 
@@ -173,7 +178,10 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val target = if (invoice.paid) BillingStatus.Invoiced else BillingStatus.Paid
             Button(
-                onClick = { scope.launch { container.runAction { container.invoices.setPaid(invoice.id, !invoice.paid) } } },
+                onClick = {
+                    if (invoice.paid) scope.launch { container.runAction { container.invoices.setPaid(invoice.id, false) } }
+                    else askPaid = true
+                },
                 shape = MaterialTheme.shapes.small,
                 colors = ButtonDefaults.buttonColors(containerColor = target.color(), contentColor = Color.Black),
                 modifier = Modifier.weight(1f),
@@ -187,9 +195,24 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
                 Spacer(Modifier.width(6.dp))
                 Text("PDF")
             }
+            IconButton(onClick = { report?.let { ReportExporter.print(context, it, currency, options, container::showMessage) } }, enabled = report != null) {
+                Icon(Icons.Filled.Print, contentDescription = "Print invoice")
+            }
             IconButton(onClick = { confirmDelete = true }) {
                 Icon(Icons.Filled.Delete, contentDescription = "Delete invoice", tint = MaterialTheme.colorScheme.error)
             }
+        }
+        if (invoice.paid && (invoice.checkNumber.isNotBlank() || invoice.paidNote.isNotBlank() || invoice.paidOn != null)) {
+            Text(
+                listOfNotNull(
+                    invoice.paidOn?.let { "Paid ${Fmt.date(it)}" },
+                    invoice.checkNumber.takeIf { it.isNotBlank() }?.let { "Check #$it" },
+                    invoice.paidNote.takeIf { it.isNotBlank() },
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = BillingStatus.Paid.color(),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
         }
         if (entries.isEmpty()) {
             Text("No entries are linked to this invoice.", modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -209,6 +232,12 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
     }
 
     editing?.let { EntryEditor(it, vm, catalogVm, catalog, currency, periods.timeZone, onClose = { editing = null }) }
+    if (askPaid) {
+        MarkPaidDialog(invoice, onDismiss = { askPaid = false }) { check, note, date ->
+            askPaid = false
+            scope.launch { container.runAction { container.invoices.setPaid(invoice.id, true, check, note, date) } }
+        }
+    }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -233,4 +262,31 @@ private fun invoiceReport(invoice: Invoice, entries: List<TimeEntry>, catalog: C
     val from = minOf(invoice.periodFrom ?: dates.min(), dates.min())
     val to = maxOf(invoice.periodTo ?: dates.max(), dates.max())
     return ReportBuilder.build(sheet, from, to, catalog, catalog.client(invoice.clientId)?.name).copy(invoiceNumber = invoice.number)
+}
+
+/** Asks how an invoice was paid before marking it paid. All fields are optional. */
+@Composable
+private fun MarkPaidDialog(invoice: Invoice, onDismiss: () -> Unit, onConfirm: (check: String, note: String, date: kotlinx.datetime.LocalDate) -> Unit) {
+    val today = kotlinx.datetime.Clock.System.now().toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()).date
+    var check by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(today) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Mark ${invoice.number} paid") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                DateBox("Paid on", date, { date = it }, Modifier.fillMaxWidth())
+                OutlinedTextField(check, { check = it }, label = { Text("Check number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(note, { note = it }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
+                Text(
+                    "Every entry on this invoice is marked paid and keeps its amount.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(check, note, date) }) { Text("Mark paid") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

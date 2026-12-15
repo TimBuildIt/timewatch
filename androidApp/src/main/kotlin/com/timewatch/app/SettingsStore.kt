@@ -20,6 +20,16 @@ enum class DarkMode(val label: String) {
     Dark("Dark"),
 }
 
+/** What swiping an entry on the Home screen does. */
+enum class SwipeAction(val label: String) {
+    None("Nothing"),
+    Delete("Delete"),
+    Resume("Resume (punch in on the same work)"),
+    MarkPaid("Mark paid"),
+    MarkUnbilled("Mark not invoiced"),
+    MarkInvoiced("Mark invoiced"),
+}
+
 enum class ClockFormat(val label: String) {
     System("Follow phone"),
     H12("12-hour"),
@@ -39,7 +49,11 @@ data class AppSettings(
     val clock: ClockFormat = ClockFormat.System,
     // Timer
     val confirmStop: Boolean = false,
-    val editAfterStop: Boolean = false,
+    // Home screen entries
+    val swipeLeft: SwipeAction = SwipeAction.Delete,
+    val swipeRight: SwipeAction = SwipeAction.Resume,
+    // Invoices
+    val confirmInvoice: Boolean = true,
 )
 
 /**
@@ -63,7 +77,9 @@ class SettingsStore(context: Context) {
             .putString("daySplit", next.daySplit.name)
             .putString("clock", next.clock.name)
             .putBoolean("confirmStop", next.confirmStop)
-            .putBoolean("editAfterStop", next.editAfterStop)
+            .putString("swipeLeft", next.swipeLeft.name)
+            .putString("swipeRight", next.swipeRight.name)
+            .putBoolean("confirmInvoice", next.confirmInvoice)
             .apply()
         _settings.value = next
     }
@@ -79,7 +95,9 @@ class SettingsStore(context: Context) {
             daySplit = enumOr(prefs.getString("daySplit", null), DaySplit.AtBoundary),
             clock = enumOr(prefs.getString("clock", null), ClockFormat.System),
             confirmStop = prefs.getBoolean("confirmStop", false),
-            editAfterStop = prefs.getBoolean("editAfterStop", false),
+            swipeLeft = enumOr(prefs.getString("swipeLeft", null), SwipeAction.Delete),
+            swipeRight = enumOr(prefs.getString("swipeRight", null), SwipeAction.Resume),
+            confirmInvoice = prefs.getBoolean("confirmInvoice", true),
         )
     }
 

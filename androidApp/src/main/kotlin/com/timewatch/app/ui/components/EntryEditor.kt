@@ -3,6 +3,22 @@ package com.timewatch.app.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.font.FontWeight
+import com.timewatch.app.ui.rememberNow
+import com.timewatch.shared.data.Mileage
+import com.timewatch.shared.model.formatMiles
+import com.timewatch.shared.model.formatMills
+import com.timewatch.shared.model.mileageAmount
+import com.timewatch.shared.money.MileageInput
+import com.timewatch.shared.money.formatMoney
+import com.timewatch.shared.money.parseMilesToTenths
+import com.timewatch.shared.time.formatHoursMinutes
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -77,6 +93,10 @@ fun EntryEditor(
     var breakMinutes by remember { mutableStateOf(initialBreak) }
     var work by remember { mutableStateOf(existing?.work ?: newWork) }
     var status by remember { mutableStateOf(existing?.billingStatus ?: BillingStatus.Unbilled) }
+    var milesText by remember { mutableStateOf(existing?.mileageTenths?.takeIf { it > 0 }?.let(::formatMiles) ?: "") }
+    val mileageTenths = parseMilesToTenths(milesText)
+    var mileageRateId by remember { mutableStateOf(existing?.mileageRateId ?: catalog.activeMileageRates.singleOrNull()?.id) }
+    val now = rememberNow(1.seconds).value
     var confirmDelete by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -96,7 +116,49 @@ fun EntryEditor(
                 } else {
                     Text("End: still running", style = MaterialTheme.typography.bodyMedium)
                 }
-                DurationBox("Break", breakMinutes, { breakMinutes = it }, Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DurationBox("Break", breakMinutes, { breakMinutes = it }, Modifier.weight(1.15f))
+                    // Worked time as it will be saved: the span minus the break (and a running timer break).
+                    val endInstant = end?.toInstant(timeZone) ?: now
+                    val span = (endInstant - start.toInstant(timeZone)).coerceAtLeast(Duration.ZERO)
+                    val running = existing?.activePause?.let { (now - it.start).coerceAtLeast(Duration.ZERO) } ?: Duration.ZERO
+                    val total = (span - breakMinutes.minutes - running).coerceAtLeast(Duration.ZERO)
+                    LabeledBox("Total worked", Modifier.weight(1f)) {
+                        Text(
+                            total.formatHoursMinutes(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (span < breakMinutes.minutes) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                    OutlinedTextField(
+                        value = milesText,
+                        onValueChange = { milesText = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                        label = { Text("Miles") },
+                        singleLine = true,
+                        isError = mileageTenths == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(0.7f),
+                    )
+                    PickerField(
+                        label = "Mileage rate",
+                        options = catalog.activeMileageRates.map { PickerOption(it.id, it.label(currency)) },
+                        selectedLabel = catalog.mileageRate(mileageRateId)?.label(currency),
+                        selectedId = mileageRateId,
+                        onSelect = { mileageRateId = it },
+                        noneLabel = "No rate",
+                        onAdd = { text -> MileageInput.parse(text)?.let { input -> catalogVm.addMileageRate(input) { id -> mileageRateId = id } } },
+                        addLabel = { text -> MileageInput.parse(text)?.let { "Add rate ${it.name.ifBlank { "" }} ${formatMills(it.millsPerMile, currency)}/mi".replace("  ", " ") } },
+                        addHint = "Type a name and amount, e.g. IRS 0.725",
+                        modifier = Modifier.weight(1.3f),
+                    )
+                }
+                val milesCents = mileageAmount(mileageTenths ?: 0, catalog.mileageRate(mileageRateId)?.millsPerMile)
+                if (milesCents != null) {
+                    Text("Mileage ${formatMoney(milesCents, currency)} (added to the entry's amount)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 WorkSelectors(catalog, work, currency, catalogVm, onChange = { work = it }, twoColumns = false)
                 OutlinedTextField(
                     value = note,
@@ -117,19 +179,20 @@ fun EntryEditor(
                 }
             }
         },
+        // One full-width row so Delete sits on the left, away from Save.
         confirmButton = {
-            TextButton(onClick = {
-                vm.save(existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, status, breakMinutes, onSaved = onClose)
-            }) { Text("Save") }
-        },
-        dismissButton = {
-            Row {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (existing != null) {
-                    TextButton(onClick = { confirmDelete = true }) {
-                        Text("Delete", color = MaterialTheme.colorScheme.error)
-                    }
+                    TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 }
+                Spacer(Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text("Cancel") }
+                TextButton(enabled = mileageTenths != null, onClick = {
+                vm.save(
+                    existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, status, breakMinutes,
+                    Mileage(mileageTenths ?: 0, mileageRateId), onSaved = onClose,
+                )
+                }) { Text("Save") }
             }
         },
     )
@@ -153,7 +216,7 @@ fun EntryEditor(
 @Composable
 private fun DateTimeRow(label: String, value: LocalDateTime, onChange: (LocalDateTime) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        DateBox("$label date", value.date, { onChange(LocalDateTime(it, value.time)) }, Modifier.weight(1.3f))
+        DateBox("$label date", value.date, { onChange(LocalDateTime(it, value.time)) }, Modifier.weight(1.1f))
         TimeBox("$label time", value.time, { onChange(LocalDateTime(value.date, it)) }, Modifier.weight(1f))
     }
 }

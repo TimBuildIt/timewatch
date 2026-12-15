@@ -6,6 +6,7 @@ import com.timewatch.shared.data.BulkEdit
 import com.timewatch.shared.data.CatalogRepository
 import com.timewatch.shared.data.Change
 import com.timewatch.shared.data.InvoiceRepository
+import com.timewatch.shared.data.Mileage
 import com.timewatch.shared.data.TimeEntryRepository
 import com.timewatch.shared.data.createTimewatchDatabase
 import com.timewatch.shared.importer.TimetrackerBackup
@@ -55,6 +56,41 @@ class BillingTest {
 
         catalog.updateRate(rate, "Std", 3000, Overtime.NONE, applyToExisting = true)
         assertEquals(6000, amount(old))
+    }
+
+    @Test
+    fun mileageIsBilledAndOnlyNewWorkGetsRateChanges() = runTest {
+        val rate = catalog.addRate(account, "Std", 2000)
+        val irs = catalog.addMileageRate(account, "IRS", 725) // 72.5 cents a mile
+        val id = entries.addEntry(account, now - 2.hours, now, "", WorkSelection(rateId = rate), mileage = Mileage(125, irs))
+        assertEquals(4000 + 906, amount(id)) // 12.5 mi × 72.5¢ = $9.0625 → $9.06
+
+        catalog.updateMileageRate(irs, "IRS", 1000)
+        assertEquals(4906, amount(id))
+        val paid = entries.addEntry(account, now - 6.hours, now - 5.hours, "", mileage = Mileage(10, irs), status = BillingStatus.Paid)
+        assertEquals(100, amount(paid))
+
+        catalog.updateMileageRate(irs, "IRS", 2000, applyToExisting = true)
+        assertEquals(4000 + 2500, amount(id))
+        assertEquals(100, amount(paid)) // paid entries never change
+        assertEquals(1, entries.unpaidCountForMileageRate(irs))
+
+        // Editing other fields keeps the miles.
+        entries.updateEntry(id, now - 2.hours, now, "changed", WorkSelection(rateId = rate))
+        assertEquals(125, all().first { it.id == id }.mileageTenths)
+    }
+
+    @Test
+    fun paidInvoiceKeepsCheckNumber() = runTest {
+        val e = entries.addEntry(account, now - 2.hours, now, "")
+        val inv = invoices.create(account, null, "INV-1", LocalDate(2026, 12, 14), null, null, listOf(e), 2.hours, null, true, true)
+        invoices.setPaid(inv, true, "1042", "cash too", LocalDate(2026, 12, 20))
+        val paid = invoices.observe(account).first().single()
+        assertEquals("1042", paid.checkNumber)
+        assertEquals("cash too", paid.paidNote)
+        assertEquals(LocalDate(2026, 12, 20), paid.paidOn)
+        invoices.setPaid(inv, false)
+        assertEquals("", invoices.observe(account).first().single().checkNumber)
     }
 
     @Test

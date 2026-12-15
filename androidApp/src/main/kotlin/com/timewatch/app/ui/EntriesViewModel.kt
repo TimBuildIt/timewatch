@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.timewatch.app.AppContainer
 import com.timewatch.shared.data.BulkEdit
+import com.timewatch.shared.data.Mileage
 import com.timewatch.shared.data.TimeTrackingException
 import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.Catalog
@@ -36,14 +37,15 @@ class EntriesViewModel(private val container: AppContainer) : ViewModel() {
         work: WorkSelection,
         status: BillingStatus,
         breakMinutes: Int,
+        mileage: Mileage,
         onSaved: () -> Unit,
     ) {
         viewModelScope.launch {
             val ok = container.runAction {
                 if (existingId == null) {
-                    repo.addEntry(accountId, start, end ?: throw TimeTrackingException("Please enter an end time."), note, work, breakMinutes, status)
+                    repo.addEntry(accountId, start, end ?: throw TimeTrackingException("Please enter an end time."), note, work, breakMinutes, status, mileage)
                 } else {
-                    repo.updateEntry(existingId, start, end, note, work, status, breakMinutes)
+                    repo.updateEntry(existingId, start, end, note, work, status, breakMinutes, mileage)
                 }
             }
             if (ok) onSaved()

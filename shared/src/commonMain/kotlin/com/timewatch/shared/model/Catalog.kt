@@ -27,6 +27,20 @@ data class Overtime(val dailyMinutes: Int?, val weeklyMinutes: Int?, val percent
     }
 }
 
+/** A mileage rate in mills (tenths of a cent) per mile, so 72.5 cents is 725. */
+data class MileageRate(val id: String, val name: String, val millsPerMile: Long, val deleted: Boolean) {
+    /** "IRS · $0.725/mi" or "$0.725/mi". */
+    fun label(currency: String): String {
+        val amount = "${formatMills(millsPerMile, currency)}/mi"
+        return if (name.isBlank()) amount else "$name · $amount"
+    }
+}
+
+/** 725 mills → "$0.725", 700 → "$0.70". */
+fun formatMills(mills: Long, currency: String): String =
+    if (mills % 10 == 0L) formatMoney(mills / 10, currency)
+    else formatMoney(mills / 10, currency) + (mills % 10).toString()
+
 data class Rate(
     val id: String,
     val name: String,
@@ -51,21 +65,25 @@ data class Catalog(
     val projects: List<Project> = emptyList(),
     val tasks: List<Task> = emptyList(),
     val rates: List<Rate> = emptyList(),
+    val mileageRates: List<MileageRate> = emptyList(),
 ) {
     private val clientsById by lazy { clients.associateBy { it.id } }
     private val projectsById by lazy { projects.associateBy { it.id } }
     private val tasksById by lazy { tasks.associateBy { it.id } }
     private val ratesById by lazy { rates.associateBy { it.id } }
+    private val mileageById by lazy { mileageRates.associateBy { it.id } }
 
     val activeClients: List<Client> by lazy { clients.filterNot { it.deleted }.sortedBy { it.name.lowercase() } }
     val activeProjects: List<Project> by lazy { projects.filterNot { it.deleted }.sortedBy { it.name.lowercase() } }
     val activeTasks: List<Task> by lazy { tasks.filterNot { it.deleted }.sortedBy { it.name.lowercase() } }
     val activeRates: List<Rate> by lazy { rates.filterNot { it.deleted }.sortedBy { it.hourlyCents } }
+    val activeMileageRates: List<MileageRate> by lazy { mileageRates.filterNot { it.deleted }.sortedBy { it.millsPerMile } }
 
     fun client(id: String?): Client? = id?.let(clientsById::get)
     fun project(id: String?): Project? = id?.let(projectsById::get)
     fun task(id: String?): Task? = id?.let(tasksById::get)
     fun rate(id: String?): Rate? = id?.let(ratesById::get)
+    fun mileageRate(id: String?): MileageRate? = id?.let(mileageById::get)
 
     /** Active projects of [clientId], or all active projects when no client is chosen. */
     fun projectsFor(clientId: String?): List<Project> =

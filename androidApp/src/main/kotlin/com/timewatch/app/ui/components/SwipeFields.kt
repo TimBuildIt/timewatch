@@ -76,7 +76,7 @@ fun <T> Modifier.swipeAdjust(value: T, step: Dp, adjust: (T, Int) -> T, onChange
 
 /** Squared outlined box with a small label above it, matching the other fields. */
 @Composable
-private fun LabeledBox(label: String, modifier: Modifier, content: @Composable () -> Unit) {
+internal fun LabeledBox(label: String, modifier: Modifier, content: @Composable () -> Unit) {
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(

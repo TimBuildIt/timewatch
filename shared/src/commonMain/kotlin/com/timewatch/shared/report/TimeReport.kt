@@ -3,6 +3,7 @@ package com.timewatch.shared.report
 import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.TimeEntry
+import com.timewatch.shared.model.formatMiles
 import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.pay.Timesheet
 import com.timewatch.shared.time.formatDecimalHours
@@ -32,6 +33,8 @@ data class ReportRow(
     val amountCents: Long?,
     val note: String,
     val billingStatus: BillingStatus,
+    /** Miles driven, in tenths of a mile. */
+    val mileageTenths: Int = 0,
 )
 
 data class DayTotal(val date: LocalDate, val worked: Duration)
@@ -51,6 +54,7 @@ data class TimeReport(
     /** Set when the report is an invoice; shown in its heading. */
     val invoiceNumber: String? = null,
 ) {
+    val mileageTenths: Int get() = rows.sumOf { it.mileageTenths }
     val daysWorked: Int get() = days.count { it.worked > Duration.ZERO }
 }
 
@@ -89,6 +93,7 @@ object ReportBuilder {
                 amountCents = timesheet.entryAmount(entry.id, from, toExclusive),
                 note = entry.note,
                 billingStatus = entry.billingStatus,
+                mileageTenths = entry.mileageTenths,
             )
         }
         val daily = timesheet.daily(filter)
@@ -112,7 +117,7 @@ object CsvExporter {
 
         line(
             "Date", "Start", "End", "Client", "Project", "Task", "Break (h:mm)", "Worked (h:mm)", "Worked (hours)",
-            "Overtime (h:mm)",
+            "Overtime (h:mm)", "Miles",
             if (money) "Rate/h" else null, if (money) "Amount" else null,
             "Status", if (options.showNotes) "Note" else null,
         )
@@ -126,6 +131,7 @@ object CsvExporter {
                 r.worked.formatHm(),
                 r.worked.formatDecimalHours(),
                 r.overtime.formatHm(),
+                if (r.mileageTenths > 0) formatMiles(r.mileageTenths) else "",
                 if (money) r.hourlyRateCents?.let { formatMoney(it, currency) }.orEmpty() else null,
                 if (money) r.amountCents?.let { formatMoney(it, currency) }.orEmpty() else null,
                 r.billingStatus.label,
@@ -134,6 +140,7 @@ object CsvExporter {
         }
         line(
             "Total", "", "", "", "", "", "", report.total.formatHm(), report.total.formatDecimalHours(), report.overtime.formatHm(),
+            if (report.mileageTenths > 0) formatMiles(report.mileageTenths) else "",
             if (money) "" else null,
             if (money) report.totalAmountCents?.let { formatMoney(it, currency) }.orEmpty() else null,
             "", if (options.showNotes) "" else null,

@@ -9,4 +9,5 @@ wipeAll {
     UPDATE client SET default_rate_id = NULL;
     DELETE FROM client;
     DELETE FROM rate;
+    DELETE FROM mileage_rate;
 }

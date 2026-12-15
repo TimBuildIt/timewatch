@@ -50,6 +50,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import com.timewatch.shared.model.formatMills
+import com.timewatch.shared.money.MileageInput
+import com.timewatch.shared.money.parseMoneyToMills
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
@@ -68,7 +72,7 @@ import com.timewatch.shared.money.RateInput
 import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.money.parseMoneyToCents
 
-private enum class CatalogTab(val label: String) { Clients("Clients"), Rates("Rates") }
+private enum class CatalogTab(val label: String) { Clients("Clients"), Rates("Rates"), Mileage("Mileage") }
 
 /** What the edit dialog is open for. */
 private sealed interface Editing {
@@ -76,6 +80,7 @@ private sealed interface Editing {
     data class Project(val id: String) : Editing
     data class Task(val id: String) : Editing
     data class Rate(val id: String) : Editing
+    data class Mileage(val id: String) : Editing
 }
 
 private const val NO_CLIENT = "no-client"
@@ -90,7 +95,7 @@ fun ProjectsScreen() {
     val currency = settings.currency
     var tab by rememberSaveable { mutableStateOf(CatalogTab.Clients) }
     var editing by remember { mutableStateOf<Editing?>(null) }
-    val stats = rememberClientStats(settingsVm, catalog)
+    val stats = rememberCatalogStats(settingsVm, catalog)
 
     Column(Modifier.fillMaxSize()) {
         PrimaryTabRow(selectedTabIndex = tab.ordinal) {
@@ -101,6 +106,7 @@ fun ProjectsScreen() {
         when (tab) {
             CatalogTab.Clients -> ClientTree(catalog, currency, vm, stats) { editing = it }
             CatalogTab.Rates -> RateList(catalog, currency, vm) { editing = Editing.Rate(it) }
+            CatalogTab.Mileage -> MileageList(catalog, currency, vm) { editing = Editing.Mileage(it) }
         }
     }
 
@@ -109,6 +115,7 @@ fun ProjectsScreen() {
         is Editing.Project -> ProjectDialog(e.id, catalog, currency, vm) { editing = null }
         is Editing.Task -> TaskDialog(e.id, catalog, vm) { editing = null }
         is Editing.Rate -> RateDialog(e.id, catalog, currency, vm) { editing = null }
+        is Editing.Mileage -> MileageDialog(e.id, catalog, currency, vm) { editing = null }
         null -> Unit
     }
 }
@@ -116,7 +123,7 @@ fun ProjectsScreen() {
 // ---- Clients › projects › tasks
 
 @Composable
-private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel, stats: Map<String?, ClientStats>, onEdit: (Editing) -> Unit) {
+private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel, stats: CatalogStats, onEdit: (Editing) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(listOf<String>()) }
     fun toggle(id: String) {
         expanded = if (id in expanded) expanded - id else expanded + id
@@ -143,24 +150,24 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
         }
         catalog.activeClients.forEach { client ->
             val projects = catalog.activeProjects.filter { it.clientId == client.id }
+            val clientStats = stats.byClient[client.id] ?: ItemStats.EMPTY
             item(key = "c-${client.id}") {
                 TreeRow(
                     level = 0,
                     title = client.name,
-                    subtitle = listOfNotNull(
-                        "${projects.size} project${if (projects.size == 1) "" else "s"}",
-                        catalog.rate(client.defaultRateId)?.label(currency),
-                    ).joinToString(" · "),
+                    subtitle = "${count(projects.size, "project")}  ${count(clientStats.invoices, "invoice")}",
                     expanded = client.id in expanded,
                     onToggle = { toggle(client.id) },
                     onClick = { toggle(client.id) },
+                    stats = clientStats,
+                    currency = currency,
                 )
             }
             if (client.id in expanded) {
                 item(key = "s-${client.id}") {
-                    ClientDetails(stats[client.id] ?: ClientStats.EMPTY, currency) { onEdit(Editing.Client(client.id)) }
+                    ItemDetails(clientStats, currency, indent(1), "Edit client") { onEdit(Editing.Client(client.id)) }
                 }
-                projectRows(projects, catalog, currency, vm, expanded, ::toggle, onEdit)
+                projectRows(projects, catalog, currency, vm, stats, expanded, ::toggle, onEdit)
                 item(key = "add-p-${client.id}") {
                     AddRow(level = 1, placeholder = "New project for ${client.name}") { name ->
                         vm.addProject(name, client.id, client.defaultRateId) { id -> expanded = expanded + id }
@@ -170,17 +177,17 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
         }
         if (orphanProjects.isNotEmpty()) {
             item(key = "c-$NO_CLIENT") {
-                TreeRow(0, "No client", "Projects not tied to a client", NO_CLIENT in expanded, { toggle(NO_CLIENT) }, null)
+                TreeRow(0, "No client", "Projects not tied to a client", NO_CLIENT in expanded, { toggle(NO_CLIENT) }, onClick = null)
             }
-            if (NO_CLIENT in expanded) projectRows(orphanProjects, catalog, currency, vm, expanded, ::toggle, onEdit)
+            if (NO_CLIENT in expanded) projectRows(orphanProjects, catalog, currency, vm, stats, expanded, ::toggle, onEdit)
         }
         if (sharedTasks.isNotEmpty()) {
             item(key = "c-$SHARED_TASKS") {
-                TreeRow(0, "Tasks for all projects", "From before tasks belonged to a project", SHARED_TASKS in expanded, { toggle(SHARED_TASKS) }, null)
+                TreeRow(0, "Tasks for all projects", "From before tasks belonged to a project", SHARED_TASKS in expanded, { toggle(SHARED_TASKS) }, onClick = null)
             }
             if (SHARED_TASKS in expanded) {
                 items(sharedTasks, key = { "t-${it.id}" }) { task ->
-                    TreeRow(1, task.name, null, null, null) { onEdit(Editing.Task(task.id)) }
+                    taskRow(1, task, stats, currency, onEdit)
                 }
             }
         }
@@ -192,29 +199,31 @@ private fun LazyListScope.projectRows(
     catalog: Catalog,
     currency: String,
     vm: CatalogViewModel,
+    stats: CatalogStats,
     expanded: List<String>,
     toggle: (String) -> Unit,
     onEdit: (Editing) -> Unit,
 ) {
     projects.forEach { project ->
         val tasks = catalog.activeTasks.filter { it.projectId == project.id }
+        val projectStats = stats.byProject[project.id] ?: ItemStats.EMPTY
         item(key = "p-${project.id}") {
             TreeRow(
                 level = 1,
                 title = project.name,
-                subtitle = listOfNotNull(
-                    if (tasks.isEmpty()) null else "${tasks.size} task${if (tasks.size == 1) "" else "s"}",
-                    catalog.rate(project.defaultRateId)?.label(currency),
-                ).joinToString(" · ").ifEmpty { null },
+                subtitle = "${count(tasks.size, "task")}  ${count(projectStats.invoices, "invoice")}",
                 expanded = project.id in expanded,
                 onToggle = { toggle(project.id) },
-                onClick = { onEdit(Editing.Project(project.id)) },
+                onClick = { toggle(project.id) },
+                stats = projectStats,
+                currency = currency,
             )
         }
         if (project.id in expanded) {
-            items(tasks, key = { "t-${it.id}" }) { task ->
-                TreeRow(2, task.name, null, null, null) { onEdit(Editing.Task(task.id)) }
+            item(key = "s-${project.id}") {
+                ItemDetails(projectStats, currency, indent(2), "Edit project") { onEdit(Editing.Project(project.id)) }
             }
+            items(tasks, key = { "t-${it.id}" }) { task -> taskRow(2, task, stats, currency, onEdit) }
             item(key = "add-t-${project.id}") {
                 AddRow(level = 2, placeholder = "New task for ${project.name}") { name -> vm.addTask(name, project.id) }
             }
@@ -224,6 +233,17 @@ private fun LazyListScope.projectRows(
 
 private fun indent(level: Int): Dp = 16.dp + 24.dp * level
 
+private fun count(n: Int, one: String) = "$n ${if (n == 1) one else one + "s"}"
+
+/** A task line: name, its invoices, and its totals. Tapping it edits the task. */
+@Composable
+private fun taskRow(level: Int, task: com.timewatch.shared.model.Task, stats: CatalogStats, currency: String, onEdit: (Editing) -> Unit) {
+    val taskStats = stats.byTask[task.id] ?: ItemStats.EMPTY
+    TreeRow(level, task.name, count(taskStats.invoices, "invoice"), null, null, stats = taskStats, currency = currency) {
+        onEdit(Editing.Task(task.id))
+    }
+}
+
 /** One tree line: indented by [level], arrow on the right when it can open ([expanded] non-null). */
 @Composable
 private fun TreeRow(
@@ -232,6 +252,8 @@ private fun TreeRow(
     subtitle: String?,
     expanded: Boolean?,
     onToggle: (() -> Unit)?,
+    stats: ItemStats? = null,
+    currency: String = "",
     onClick: (() -> Unit)?,
 ) {
     Column {
@@ -251,11 +273,14 @@ private fun TreeRow(
                     title,
                     style = if (level == 0) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
                     fontWeight = if (level == 0) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (subtitle != null) {
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
             }
+            if (stats != null) StatsColumns(stats, currency)
             if (expanded != null && onToggle != null) {
                 IconButton(onClick = onToggle) {
                     Icon(
@@ -264,7 +289,7 @@ private fun TreeRow(
                     )
                 }
             } else {
-                Spacer(Modifier.width(48.dp))
+                Spacer(Modifier.width(if (stats != null) 12.dp else 48.dp))
             }
         }
         HorizontalDivider(Modifier.padding(start = indent(level)), color = MaterialTheme.colorScheme.surfaceVariant)
@@ -592,6 +617,112 @@ private fun RateDialog(id: String, catalog: Catalog, currency: String, vm: Catal
         }
         Text(
             "Changes apply to new work. Past entries keep the amount and overtime they were recorded with.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            Modifier.fillMaxWidth().toggleable(applyToExisting, role = Role.Checkbox, onValueChange = { applyToExisting = it }),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = applyToExisting, onCheckedChange = null)
+            Column(Modifier.padding(start = 8.dp)) {
+                Text("Also apply to existing entries")
+                Text(
+                    unpaidCount?.let { "$it unpaid ${if (it == 1L) "entry uses" else "entries use"} this rate. " }.orEmpty() +
+                        "Paid entries never change.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+// ---- Mileage rates
+
+@Composable
+private fun MileageList(catalog: Catalog, currency: String, vm: CatalogViewModel, onClick: (String) -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Column(Modifier.padding(16.dp)) { MileageAdd(currency) { vm.addMileageRate(it) } }
+            HorizontalDivider()
+        }
+        if (catalog.activeMileageRates.isEmpty()) {
+            item {
+                Text(
+                    "No mileage rates yet. Add one (for example IRS at 0.725 a mile), then pick it next to Miles on an entry.",
+                    modifier = Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        items(catalog.activeMileageRates, key = { it.id }) { rate ->
+            ListItem(
+                headlineContent = { Text(rate.name.ifBlank { "Unnamed rate" }) },
+                supportingContent = { Text("${formatMills(rate.millsPerMile, currency)} per mile") },
+                modifier = Modifier.clickable { onClick(rate.id) },
+            )
+            HorizontalDivider()
+        }
+    }
+}
+
+@Composable
+private fun MileageAdd(currency: String, onAdd: (MileageInput) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    val mills = parseMoneyToMills(amount)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(name, { name = it }, placeholder = { Text("Rate name") }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(
+            amount, { amount = it },
+            placeholder = { Text("${currency}/mi") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            isError = amount.isNotBlank() && mills == null,
+            modifier = Modifier.width(96.dp),
+        )
+        Button(
+            onClick = {
+                onAdd(MileageInput(name.trim(), mills!!))
+                name = ""
+                amount = ""
+            },
+            enabled = mills != null,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.height(56.dp),
+        ) { Text("Add") }
+    }
+}
+
+@Composable
+private fun MileageDialog(id: String, catalog: Catalog, currency: String, vm: CatalogViewModel, onClose: () -> Unit) {
+    val rate = catalog.mileageRate(id) ?: return onClose()
+    var name by remember { mutableStateOf(rate.name) }
+    var amount by remember { mutableStateOf(formatMills(rate.millsPerMile, "").replace(",", "")) }
+    var applyToExisting by remember { mutableStateOf(false) }
+    var unpaidCount by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(id) { unpaidCount = vm.unpaidEntriesWithMileageRate(id) }
+    val mills = parseMoneyToMills(amount)
+
+    EditDialog(
+        title = "Edit mileage rate",
+        onSave = { if (mills != null) vm.updateMileageRate(id, MileageInput(name, mills), applyToExisting, onClose) },
+        onDelete = { vm.deleteMileageRate(id) },
+        deleteWarning = "This mileage rate will be removed from the lists. Existing entries keep the amount they were recorded with.",
+        onClose = onClose,
+    ) {
+        OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            amount, { amount = it },
+            label = { Text("Amount per mile ($currency)") },
+            singleLine = true,
+            isError = mills == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "Changes apply to new entries. Past entries keep the rate they were recorded with.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

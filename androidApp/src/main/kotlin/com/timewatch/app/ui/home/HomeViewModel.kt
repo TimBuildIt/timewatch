@@ -134,6 +134,13 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** Swipe "Resume": punch in now on the same client, project, task and rate as [entry]. */
+    fun resume(entry: TimeEntry) {
+        savedWork.value = entry.work
+        container.settings.saveWork(accountId, entry.work)
+        act { repo.punchIn(accountId, work = entry.work) }
+    }
+
     fun togglePause() = act {
         val running = repo.running(accountId) ?: throw TimeTrackingException("Punch in before starting a break.")
         if (running.isPaused) repo.endPause(accountId) else repo.startPause(accountId)

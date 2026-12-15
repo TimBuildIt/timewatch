@@ -20,6 +20,10 @@ data class Invoice(
     val showAmounts: Boolean,
     val showNotes: Boolean,
     val note: String,
+    /** How it was paid (blank when not given). */
+    val checkNumber: String = "",
+    val paidNote: String = "",
+    val paidOn: LocalDate? = null,
 ) {
     /** Same colors as entries: yellow while waiting for payment, green once paid. */
     val status: BillingStatus get() = if (paid) BillingStatus.Paid else BillingStatus.Invoiced

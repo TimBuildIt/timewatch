@@ -1,0 +1,21 @@
+-- Schema v4 -> v5 (app 0.5.0): mileage on entries, mileage rates, payment details on invoices.
+-- Additive only; existing rows get no miles and empty payment details.
+
+CREATE TABLE mileage_rate (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES server_account(id),
+    name TEXT NOT NULL,
+    mills_per_mile INTEGER NOT NULL CHECK (mills_per_mile >= 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+ALTER TABLE time_entry ADD COLUMN mileage_tenths INTEGER NOT NULL DEFAULT 0 CHECK (mileage_tenths >= 0);
+ALTER TABLE time_entry ADD COLUMN mileage_rate_id TEXT REFERENCES mileage_rate(id);
+ALTER TABLE time_entry ADD COLUMN mills_per_mile INTEGER;
+
+ALTER TABLE invoice ADD COLUMN check_number TEXT NOT NULL DEFAULT '';
+ALTER TABLE invoice ADD COLUMN paid_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE invoice ADD COLUMN paid_on TEXT;

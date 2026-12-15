@@ -44,6 +44,13 @@ data class BulkEdit(
     val isEmpty: Boolean get() = this == BulkEdit()
 }
 
+/** Miles on an entry: [tenths] of a mile at mileage rate [rateId]. */
+data class Mileage(val tenths: Int, val rateId: String?) {
+    companion object {
+        val NONE = Mileage(0, null)
+    }
+}
+
 /** The rate as copied onto an entry. */
 internal data class RateSnapshot(val cents: Long?, val overtime: Overtime?) {
     companion object {
@@ -105,7 +112,7 @@ class TimeEntryRepository(
             }
             requireNoConflict(accountId, start, end = null, excludeId = "")
             val id = newId()
-            insert(id, accountId, start, null, "", now, work, 0)
+            insert(id, accountId, start, null, "", now, work, 0, Mileage.NONE)
             id
         }
     }
@@ -161,14 +168,16 @@ class TimeEntryRepository(
         work: WorkSelection = WorkSelection.NONE,
         breakMinutes: Int = 0,
         status: BillingStatus = BillingStatus.Unbilled,
+        mileage: Mileage = Mileage.NONE,
     ): String = withContext(ioContext) {
         val now = clock.now()
         validateTimes(start, end, now)
         validateBreak(start, end, breakMinutes)
+        validateMileage(mileage)
         db.transactionWithResult {
             requireNoConflict(accountId, start, end, excludeId = "")
             val id = newId()
-            insert(id, accountId, start, end, note.trim(), now, work, breakMinutes)
+            insert(id, accountId, start, end, note.trim(), now, work, breakMinutes, mileage)
             if (status != BillingStatus.Unbilled) applyStatus(listOf(id), status, now)
             id
         }
@@ -187,8 +196,11 @@ class TimeEntryRepository(
         work: WorkSelection,
         billingStatus: BillingStatus? = null,
         breakMinutes: Int? = null,
+        /** Null leaves the miles as they are. */
+        mileage: Mileage? = null,
     ) = withContext(ioContext) {
         val now = clock.now()
+        mileage?.let(::validateMileage)
         db.transaction {
             val existing = entries.selectById(id).executeAsOneOrNull()
                 ?: throw TimeTrackingException("That entry no longer exists.")
@@ -209,12 +221,14 @@ class TimeEntryRepository(
                     manual = breakMinutes
                 }
             }
+            val miles = mileage ?: Mileage(existing.mileage_tenths.toInt(), existing.mileage_rate_id)
             // Keep the recorded rate unless a different rate was chosen.
             val snap = if (work.rateId == existing.rate_id) existing.snapshot() else snapshot(work.rateId)
             entries.updateDetails(
                 start.ms, end?.ms, note.trim(), manual.toLong(),
                 work.clientId, work.projectId, work.taskId, work.rateId, snap.cents,
                 snap.overtime?.dailyMinutes?.toLong(), snap.overtime?.weeklyMinutes?.toLong(), snap.overtime?.percent?.toLong(),
+                miles.tenths.toLong(), miles.rateId, millsOf(miles, existing),
                 now.ms, id,
             )
             val status = billingStatus ?: BillingStatus.fromDb(existing.billing_status)
@@ -304,6 +318,11 @@ class TimeEntryRepository(
         entries.countForRate(rateId).executeAsOne()
     }
 
+    /** How many unpaid entries use mileage rate [rateId]. */
+    suspend fun unpaidCountForMileageRate(rateId: String): Long = withContext(ioContext) {
+        entries.countForMileageRate(rateId).executeAsOne()
+    }
+
     // ---- Used inside other repositories' transactions
 
     /** Sets [status] on [ids]. Paid locks the current amount; anything else unlocks it. */
@@ -347,14 +366,26 @@ class TimeEntryRepository(
         )
     }
 
-    private fun insert(id: String, accountId: String, start: Instant, end: Instant?, note: String, now: Instant, work: WorkSelection, breakMinutes: Int) {
+    private fun insert(id: String, accountId: String, start: Instant, end: Instant?, note: String, now: Instant, work: WorkSelection, breakMinutes: Int, mileage: Mileage) {
         val snap = snapshot(work.rateId)
         entries.insert(
             id, accountId, start.ms, end?.ms, note, now.ms, now.ms,
             work.clientId, work.projectId, work.taskId, work.rateId, snap.cents,
             snap.overtime?.dailyMinutes?.toLong(), snap.overtime?.weeklyMinutes?.toLong(), snap.overtime?.percent?.toLong(),
             breakMinutes.toLong(),
+            mileage.tenths.toLong(), mileage.rateId, millsOf(mileage, null),
         )
+    }
+
+    /** The entry's copy of the mileage rate: kept when the rate didn't change, else the rate's current value. */
+    private fun millsOf(mileage: Mileage, existing: Time_entry?): Long? {
+        if (mileage.rateId == null) return null
+        if (existing != null && existing.mileage_rate_id == mileage.rateId && existing.mills_per_mile != null) return existing.mills_per_mile
+        return db.mileageRateQueries.selectById(mileage.rateId).executeAsOneOrNull()?.mills_per_mile
+    }
+
+    private fun validateMileage(mileage: Mileage) {
+        if (mileage.tenths < 0) throw TimeTrackingException("Miles can't be negative.")
     }
 
     private fun validateTimes(start: Instant, end: Instant, now: Instant) {
@@ -405,6 +436,9 @@ internal fun Time_entry.toModel(pauses: List<Pause>) = TimeEntry(
     invoiceId = invoice_id,
     overtime = snapshot().overtime,
     lockedAmountCents = locked_amount_cents,
+    mileageTenths = mileage_tenths.toInt(),
+    mileageRateId = mileage_rate_id,
+    millsPerMile = mills_per_mile,
 )
 
 internal fun Time_pause.toModel() = Pause(

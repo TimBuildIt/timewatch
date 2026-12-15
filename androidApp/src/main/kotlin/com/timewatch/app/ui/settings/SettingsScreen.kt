@@ -69,6 +69,7 @@ import com.timewatch.app.ClockFormat
 import com.timewatch.app.ColorSource
 import com.timewatch.app.DarkMode
 import com.timewatch.app.SettingsStore
+import com.timewatch.app.SwipeAction
 import com.timewatch.app.TimewatchApp
 import com.timewatch.app.ui.components.TimeBox
 import com.timewatch.app.ui.components.ExpandArrow
@@ -84,7 +85,7 @@ import java.util.Locale
 private enum class Category(val title: String, val summary: String, val icon: ImageVector) {
     Appearance("Appearance", "Light / dark, colors, language", Icons.Filled.Palette),
     Units("Units & formats", "Currency, week start, day start, 12/24-hour", Icons.Filled.Straighten),
-    Timer("Timer", "Stopping the timer", Icons.Filled.Timer),
+    Timer("Timer & entries", "Stopping the timer, swipe actions, invoices", Icons.Filled.Timer),
     Notifications("Notifications", "Reminders", Icons.Filled.Notifications),
     Backup("Backup & restore", "Export, import, Time Tracker import, wipe", Icons.Filled.Backup),
     About("About", "App version", Icons.Filled.Info),
@@ -188,11 +189,14 @@ private fun UnitsPage(settings: AppSettings, store: SettingsStore) {
 @Composable
 private fun TimerPage(settings: AppSettings, store: SettingsStore) {
     SwitchRow("Confirm before stopping the timer", null, settings.confirmStop) { v -> store.update { it.copy(confirmStop = v) } }
-    SwitchRow(
-        "Edit the record after stopping",
-        "Opens the entry so you can adjust times or add a note.",
-        settings.editAfterStop,
-    ) { v -> store.update { it.copy(editAfterStop = v) } }
+    Hint("\"Punch out\" just stops the timer. \"Punch out & edit\" (next to Pause) stops it and opens the entry.")
+    Section("Swipe an entry on Home to the left")
+    DropdownSetting(SwipeAction.entries, settings.swipeLeft, { it.label }) { a -> store.update { it.copy(swipeLeft = a) } }
+    Section("Swipe an entry on Home to the right")
+    DropdownSetting(SwipeAction.entries, settings.swipeRight, { it.label }) { a -> store.update { it.copy(swipeRight = a) } }
+    Hint("Deleting asks first. Resume starts the timer again on the same client, project, task and rate.")
+    Section("Invoices")
+    SwitchRow("Ask before creating an invoice", null, settings.confirmInvoice) { v -> store.update { it.copy(confirmInvoice = v) } }
 }
 
 @Composable

@@ -132,3 +132,18 @@ Not imported: expenses, mileage, tags and overtime tables (the sample file has n
 ## 15. Wipe
 
 Settings › Backup › Wipe database asks twice. It then saves a copy to `files/backups/before-wipe-<time>.db`, hard-deletes every record (accounts stay) and restarts the app. This is the one place rows are hard-deleted. There is no server yet, so no tombstones are needed for sync.
+
+## 16. Schema v5: mileage and invoice payments (app 0.5.0)
+
+Migration `4.sqm` is additive:
+
+- **`mileage_rate` table:** name and `mills_per_mile`. A mill is a tenth of a cent, so the IRS rate of 72.5¢ is stored exactly as 725.
+- **`time_entry` columns:**
+  - `mileage_tenths`: miles in tenths of a mile.
+  - `mileage_rate_id`: the mileage rate chosen.
+  - `mills_per_mile`: a copy of that rate.
+
+  Mileage rates follow the same rule as hourly rates: a change applies to new entries only, unless the user ticks "Also apply to existing entries", and paid entries never change.
+- **`invoice` columns:** `check_number`, `paid_note` and `paid_on`. They are filled in when an invoice is marked paid and cleared when it is marked not paid.
+
+`Timesheet` adds an entry's mileage to the amount of its first working day. Totals, invoices and locked paid amounts therefore include mileage without a separate code path.

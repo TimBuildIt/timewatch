@@ -1,0 +1,29 @@
+-- A mileage rate, e.g. "IRS 2026" at 725 mills (72.5 cents) per mile. A mill is a tenth of a cent.
+CREATE TABLE mileage_rate (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES server_account(id),
+    name TEXT NOT NULL,
+    mills_per_mile INTEGER NOT NULL CHECK (mills_per_mile >= 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+-- Includes deleted rows so old entries can still show their names.
+selectAll:
+SELECT * FROM mileage_rate WHERE account_id = ?;
+
+selectById:
+SELECT * FROM mileage_rate WHERE id = ?;
+
+insert:
+INSERT INTO mileage_rate (id, account_id, name, mills_per_mile, created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, ?, ?, ?, NULL, 1);
+
+update:
+UPDATE mileage_rate SET name = :name, mills_per_mile = :millsPerMile, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
+
+softDelete:
+UPDATE mileage_rate SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1 WHERE id = :id;

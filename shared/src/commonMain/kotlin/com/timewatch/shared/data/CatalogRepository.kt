@@ -5,6 +5,7 @@ import app.cash.sqldelight.coroutines.mapToList
 import com.timewatch.shared.db.TimewatchDatabase
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.Client
+import com.timewatch.shared.model.MileageRate
 import com.timewatch.shared.model.Overtime
 import com.timewatch.shared.model.Project
 import com.timewatch.shared.model.Rate
@@ -32,7 +33,8 @@ class CatalogRepository(
         db.projectQueries.selectAll(accountId).asFlow().mapToList(ioContext),
         db.taskQueries.selectAll(accountId).asFlow().mapToList(ioContext),
         db.rateQueries.selectAll(accountId).asFlow().mapToList(ioContext),
-    ) { clients, projects, tasks, rates ->
+        db.mileageRateQueries.selectAll(accountId).asFlow().mapToList(ioContext),
+    ) { clients, projects, tasks, rates, mileage ->
         Catalog(
             clients = clients.map { Client(it.id, it.name, it.default_rate_id, it.deleted_at != null) },
             projects = projects.map { Project(it.id, it.client_id, it.name, it.default_rate_id, it.deleted_at != null) },
@@ -43,6 +45,7 @@ class CatalogRepository(
                     Overtime(it.overtime_daily_minutes?.toInt(), it.overtime_weekly_minutes?.toInt(), it.overtime_percent.toInt()),
                 )
             },
+            mileageRates = mileage.map { MileageRate(it.id, it.name, it.mills_per_mile, it.deleted_at != null) },
         )
     }
 
@@ -160,6 +163,30 @@ class CatalogRepository(
     }
 
     suspend fun deleteRate(id: String) = write { db.rateQueries.softDelete(now(), id) }
+
+    // ---- Mileage rates
+
+    suspend fun addMileageRate(accountId: String, name: String, millsPerMile: Long): String = write {
+        if (millsPerMile < 0) throw TimeTrackingException("A mileage rate can't be negative.")
+        val clean = name.trim()
+        db.mileageRateQueries.selectAll(accountId).executeAsList()
+            .firstOrNull { it.deleted_at == null && it.mills_per_mile == millsPerMile && it.name.equals(clean, ignoreCase = true) }
+            ?.let { return@write it.id }
+        newId().also { db.mileageRateQueries.insert(it, accountId, clean, millsPerMile, now(), now()) }
+    }
+
+    /**
+     * Like [updateRate]: a changed amount applies to new entries only, unless [applyToExisting], which
+     * also updates existing unpaid entries. Paid entries never change.
+     */
+    suspend fun updateMileageRate(id: String, name: String, millsPerMile: Long, applyToExisting: Boolean = false) = write {
+        if (millsPerMile < 0) throw TimeTrackingException("A mileage rate can't be negative.")
+        val now = now()
+        db.mileageRateQueries.update(name.trim(), millsPerMile, now, id)
+        if (applyToExisting) db.timeEntryQueries.applyMileageRate(millsPerMile, now, id)
+    }
+
+    suspend fun deleteMileageRate(id: String) = write { db.mileageRateQueries.softDelete(now(), id) }
 
     // ----
 

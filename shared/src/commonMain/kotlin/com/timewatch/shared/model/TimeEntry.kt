@@ -38,7 +38,14 @@ data class TimeEntry(
     /** Null when the entry has no rate snapshot (no rate chosen). */
     val overtime: Overtime? = null,
     val lockedAmountCents: Long? = null,
+    /** Miles driven, in tenths of a mile. */
+    val mileageTenths: Int = 0,
+    val mileageRateId: String? = null,
+    /** Copy of the mileage rate (tenths of a cent per mile) taken when it was chosen. */
+    val millsPerMile: Long? = null,
 ) {
+    /** What the miles are worth, or null without miles or a mileage rate. */
+    val mileageCents: Long? get() = mileageAmount(mileageTenths, millsPerMile)
     val isRunning: Boolean get() = end == null
     val activePause: Pause? get() = pauses.firstOrNull { it.isActive }
     val isPaused: Boolean get() = activePause != null
@@ -80,6 +87,13 @@ data class TimeEntry(
             total + (clipped?.duration ?: Duration.ZERO)
         }
 }
+
+/** Tenths of a mile times tenths of a cent per mile, rounded to the cent. */
+fun mileageAmount(tenths: Int, millsPerMile: Long?): Long? =
+    if (tenths <= 0 || millsPerMile == null) null else (tenths * millsPerMile + 50) / 100
+
+/** "12.5" for 125 tenths, "12" for 120. */
+fun formatMiles(tenths: Int): String = if (tenths % 10 == 0) "${tenths / 10}" else "${tenths / 10}.${tenths % 10}"
 
 fun amountFor(worked: Duration, hourlyCents: Long): Long = (worked.inWholeSeconds * hourlyCents + 1800) / 3600
 

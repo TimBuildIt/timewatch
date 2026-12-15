@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,23 +88,14 @@ import kotlinx.datetime.plus
 import kotlin.time.Duration
 
 enum class ReportPeriod(val label: String) {
-    ThisWeek("This week"),
-    LastWeek("Last week"),
-    ThisMonth("This month"),
-    LastMonth("Last month"),
-    ThisYear("This year"),
+    All("All"),
     Custom("Custom"),
 }
 
-/** Inclusive local-date bounds of a preset period. */
-private fun ReportPeriod.dates(periods: Periods, today: LocalDate): Pair<LocalDate, LocalDate> = when (this) {
-    ReportPeriod.ThisWeek -> periods.weekStart(today).let { it to it.plus(6, DateTimeUnit.DAY) }
-    ReportPeriod.LastWeek -> periods.weekStart(today).minus(1, DateTimeUnit.WEEK).let { it to it.plus(6, DateTimeUnit.DAY) }
-    ReportPeriod.ThisMonth -> periods.monthStart(today).let { it to it.plus(1, DateTimeUnit.MONTH).minus(1, DateTimeUnit.DAY) }
-    ReportPeriod.LastMonth -> periods.monthStart(today).minus(1, DateTimeUnit.MONTH).let { it to it.plus(1, DateTimeUnit.MONTH).minus(1, DateTimeUnit.DAY) }
-    ReportPeriod.ThisYear -> LocalDate(today.year, 1, 1) to LocalDate(today.year, 12, 31)
-    ReportPeriod.Custom -> today to today
-}
+private val ALL_TIME = com.timewatch.shared.time.TimeRange(
+    kotlinx.datetime.Instant.parse("1970-01-01T00:00:00Z"),
+    kotlinx.datetime.Instant.parse("2200-01-01T00:00:00Z"),
+)
 
 private const val ALL = "all"
 
@@ -120,35 +112,62 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     val now by rememberNow()
     val today = periods.dateOf(now)
 
-    var period by rememberSaveable { mutableStateOf(ReportPeriod.ThisWeek) }
+    var period by rememberSaveable { mutableStateOf(ReportPeriod.All) }
     var customFrom by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(periods.monthStart(today)) }
     var customTo by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(today) }
     var clientId by rememberSaveable { mutableStateOf<String?>(null) }
+    var projectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var taskId by rememberSaveable { mutableStateOf<String?>(null) }
     // New invoices are normally for work not invoiced yet.
     var status by rememberSaveable { mutableStateOf(BillingStatus.Unbilled.name) }
     var number by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(Unit) { if (number.isEmpty()) number = container.invoices.suggestNumber(container.accountId) }
     var confirmCreate by remember { mutableStateOf(false) }
+    var dontAskAgain by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
     var showAmounts by rememberSaveable { mutableStateOf(true) }
     var showNotes by rememberSaveable { mutableStateOf(true) }
     var pickRange by remember { mutableStateOf(false) }
 
-    val (from, to) = if (period == ReportPeriod.Custom) customFrom to customTo else period.dates(periods, today)
-    // From the start of the week so weekly overtime is counted correctly.
-    val range = remember(from, to, periods) { periods.dates(periods.weekStart(from), to.plus(1, DateTimeUnit.DAY)) }
+    // Custom loads from the start of the week so weekly overtime is counted correctly.
+    val range = remember(period, customFrom, customTo, periods) {
+        if (period == ReportPeriod.Custom) periods.dates(periods.weekStart(customFrom), customTo.plus(1, DateTimeUnit.DAY)) else ALL_TIME
+    }
     val entries by remember(range) { vm.observe(range) }.collectAsStateWithLifecycle(emptyList())
     val clientName = catalog.client(clientId)?.name
-    val report = remember(entries, from, to, now, catalog, clientId, status, periods, number) {
+    val matches = { e: com.timewatch.shared.model.TimeEntry ->
+        (clientId == null || e.work.clientId == clientId) &&
+            (projectId == null || e.work.projectId == projectId) &&
+            (taskId == null || e.work.taskId == taskId) &&
+            (status == ALL || e.billingStatus.name == status)
+    }
+    // "All": from the first to the last matching entry.
+    val (from, to) = if (period == ReportPeriod.Custom) customFrom to customTo else {
+        val dates = entries.filter(matches).flatMap { listOfNotNull(periods.dateOf(it.start), it.end?.let(periods::dateOf)) }
+        (dates.minOrNull() ?: today) to (dates.maxOrNull() ?: today)
+    }
+    val report = remember(entries, from, to, now, catalog, clientId, projectId, taskId, status, periods, number) {
         val sheet = vm.timesheet(entries, now, catalog)
-        ReportBuilder.build(sheet, from, to, catalog, clientName) { e ->
-            (clientId == null || e.work.clientId == clientId) && (status == ALL || e.billingStatus.name == status)
-        }.copy(invoiceNumber = number.trim().ifEmpty { null })
+        ReportBuilder.build(sheet, from, to, catalog, clientName, matches).copy(invoiceNumber = number.trim().ifEmpty { null })
     }
     // Running entries aren't finished, so they never go on an invoice.
     val invoiceIds = report.rows.filter { it.end != null }.map { it.entryId }
     val options = ExportOptions(showAmounts = showAmounts, showNotes = showNotes)
+    fun create() {
+        scope.launch {
+            val ok = container.runAction {
+                container.invoices.create(
+                    container.accountId, clientId, number, today, from, to, invoiceIds,
+                    report.total, report.totalAmountCents, showAmounts, showNotes,
+                )
+            }
+            if (ok) {
+                container.showMessage("Invoice ${number.trim()} created")
+                onBack()
+            }
+        }
+    }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -178,7 +197,11 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                     label = "Client",
                     options = catalog.activeClients.map { PickerOption(it.id, it.name) },
                     selectedLabel = clientName,
-                    onSelect = { clientId = it },
+                    onSelect = { id ->
+                        clientId = id
+                        // Keep the project only if it belongs to the new client.
+                        if (id != null && catalog.project(projectId)?.clientId.let { it != null && it != id }) { projectId = null; taskId = null }
+                    },
                     noneLabel = "All clients",
                     modifier = Modifier.weight(1f),
                 )
@@ -188,6 +211,33 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                     status,
                     { status = it ?: ALL },
                     allLabel = null,
+                )
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PickerField(
+                    label = "Project",
+                    options = catalog.projectsFor(clientId).map { PickerOption(it.id, it.name) },
+                    selectedLabel = catalog.project(projectId)?.name,
+                    onSelect = { id ->
+                        projectId = id
+                        catalog.project(id)?.clientId?.let { clientId = it }
+                        if (catalog.task(taskId)?.projectId.let { it != null && it != id }) taskId = null
+                    },
+                    noneLabel = "All projects",
+                    modifier = Modifier.weight(1f),
+                )
+                PickerField(
+                    label = "Task",
+                    options = (if (projectId == null) catalog.activeTasks else catalog.tasksFor(projectId)).map { PickerOption(it.id, it.name) },
+                    selectedLabel = catalog.task(taskId)?.name,
+                    onSelect = { id ->
+                        taskId = id
+                        catalog.task(id)?.projectId?.let { p -> projectId = p; catalog.project(p)?.clientId?.let { clientId = it } }
+                    },
+                    noneLabel = "All tasks",
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
@@ -208,7 +258,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                 ) {
                     Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Export PDF")
+                    Text("PDF")
                 }
                 OutlinedButton(
                     onClick = { ReportExporter.shareCsv(context, report, settings.currency, options, container::showMessage) },
@@ -218,8 +268,14 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                 ) {
                     Icon(Icons.Filled.Description, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Export CSV")
+                    Text("CSV")
                 }
+                OutlinedButton(
+                    onClick = { ReportExporter.print(context, report, settings.currency, options, container::showMessage) },
+                    enabled = report.rows.isNotEmpty(),
+                    shape = MaterialTheme.shapes.small,
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                ) { Icon(Icons.Filled.Print, contentDescription = "Print") }
             }
         }
         item {
@@ -231,7 +287,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                     modifier = Modifier.weight(1f),
                 )
                 Button(
-                    onClick = { confirmCreate = true },
+                    onClick = { if (settings.confirmInvoice) confirmCreate = true else create() },
                     enabled = invoiceIds.isNotEmpty() && number.isNotBlank(),
                     shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(containerColor = BillingStatus.Invoiced.color(), contentColor = Color.Black),
@@ -271,26 +327,25 @@ fun InvoiceBuilder(onBack: () -> Unit) {
             onDismissRequest = { confirmCreate = false },
             title = { Text("Create invoice ${number.trim()}?") },
             text = {
-                Text(
-                    "${invoiceIds.size} ${if (invoiceIds.size == 1) "entry" else "entries"} (${Fmt.date(from)} – ${Fmt.date(to)}${clientName?.let { ", $it" }.orEmpty()}) " +
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${invoiceIds.size} ${if (invoiceIds.size == 1) "entry" else "entries"} (${Fmt.date(from)} – ${Fmt.date(to)}${clientName?.let { ", $it" }.orEmpty()}) " +
                         "will be saved on this invoice and marked invoiced. Paid entries stay paid. You can share the PDF from the invoice list.",
-                )
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(dontAskAgain, role = Role.Checkbox, onValueChange = { dontAskAgain = it }),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.Checkbox(checked = dontAskAgain, onCheckedChange = null)
+                        Text("Don't show this again", modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmCreate = false
-                    scope.launch {
-                        val ok = container.runAction {
-                            container.invoices.create(
-                                container.accountId, clientId, number, today, from, to, invoiceIds,
-                                report.total, report.totalAmountCents, showAmounts, showNotes,
-                            )
-                        }
-                        if (ok) {
-                            container.showMessage("Invoice ${number.trim()} created")
-                            onBack()
-                        }
-                    }
+                    if (dontAskAgain) container.settings.update { it.copy(confirmInvoice = false) }
+                    create()
                 }) { Text("Create") }
             },
             dismissButton = { TextButton(onClick = { confirmCreate = false }) { Text("Cancel") } },

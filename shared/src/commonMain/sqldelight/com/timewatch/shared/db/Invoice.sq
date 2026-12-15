@@ -20,7 +20,11 @@ CREATE TABLE invoice (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
-    pending_sync INTEGER NOT NULL DEFAULT 1
+    pending_sync INTEGER NOT NULL DEFAULT 1,
+    -- Added in schema v5: how the invoice was paid.
+    check_number TEXT NOT NULL DEFAULT '',
+    paid_note TEXT NOT NULL DEFAULT '',
+    paid_on TEXT
 );
 
 CREATE INDEX invoice_account ON invoice(account_id, issued_on);
@@ -42,8 +46,10 @@ INSERT INTO invoice (id, account_id, client_id, number, issued_on, period_from, 
     status, show_amounts, show_notes, note, import_key, created_at, updated_at, deleted_at, pending_sync)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1);
 
-updateStatus:
-UPDATE invoice SET status = :status, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
+updatePaid:
+UPDATE invoice SET status = :status, check_number = :checkNumber, paid_note = :paidNote, paid_on = :paidOn,
+    updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
 
 softDelete:
 UPDATE invoice SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1 WHERE id = :id;
