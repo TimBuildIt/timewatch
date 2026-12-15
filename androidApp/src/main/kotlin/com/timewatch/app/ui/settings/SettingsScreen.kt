@@ -307,6 +307,21 @@ private fun AboutPage() {
     val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
     Text("Timewatch $version", style = MaterialTheme.typography.titleMedium)
     Hint("All data is stored on this phone. Connecting to a company server comes in a later version.")
+    // Release notes of every version this app knows about, newest first.
+    var showNotes by remember { mutableStateOf<com.timewatch.app.ui.ReleaseNotes?>(null) }
+    val allNotes = remember(context) { com.timewatch.app.ui.WhatsNew.all(context) }
+    if (allNotes.isNotEmpty()) {
+        Section("What's new")
+        allNotes.forEach { n ->
+            Text(
+                "Version ${n.version}",
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                modifier = Modifier.fillMaxWidth().clickable { showNotes = n }.padding(vertical = 10.dp),
+            )
+        }
+    }
+    showNotes?.let { com.timewatch.app.ui.ReleaseNotesDialog(it) { showNotes = null } }
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     Section("Links")
     LinkRow("Report a problem or ask for a feature", "https://github.com/TimBuildIt/timewatch/issues") { uri.openUri(it) }

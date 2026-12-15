@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.timewatch.app.ui.Fmt
 import com.timewatch.shared.time.formatHm
+import com.timewatch.shared.time.formatRoundHours
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
@@ -85,7 +86,7 @@ fun BarChart(bars: List<Bar>, modifier: Modifier = Modifier, chartHeight: Int = 
                 Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
                     if (bar.value > Duration.ZERO) {
                         Text(
-                            if (bar.value.inWholeHours >= 100) "${bar.value.inWholeHours}h" else bar.value.formatHm(),
+                            bar.value.formatRoundHours(),
                             fontSize = 9.sp,
                             lineHeight = 10.sp,
                             textAlign = TextAlign.Center,

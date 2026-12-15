@@ -185,3 +185,9 @@ A company is a `server_account` row. Every client, project, task, rate, entry an
 - **Company filter** (Records, Statistics, Invoices, Clients, New invoice): one shared setting. "All companies" combines the shown companies on the screens that only read (Records, Statistics, the invoice list). Their catalogs are merged with `mergeCatalogs` only for looking things up by id, which is safe because ids are UUIDs. Overtime is counted per rate, and rates belong to one company, so combining entries doesn't change overtime.
 - **Working company** (the filter, or the active company when the filter is All): screens that change one company's data use it (Clients, New invoice, new entries on Records). An existing entry is always edited with its own company's clients, projects and rates. Bulk edits of client, project or rate need all the chosen entries to be from one company.
 - **Removing a company** marks the account deleted (a tombstone). Its rows stay in the file and in backups. The last company, or one with a running timer, can't be removed.
+
+## 20. App 0.9.0 notes
+
+- **Durations** show as `7h 05m` in the app and PDF. CSV keeps `7:05` (`formatClockHm`) because spreadsheets read it as a time.
+- **Tabs** stay composed once opened and are only hidden (measured, not placed), so each keeps its plain `remember` state. Back handlers inside a tab check `LocalTabShown`.
+- **Release notes** live in `androidApp/src/main/assets/release_notes.md` (newest first, `## version` then `- ` lines). Add the new version's section with each release. The app shows it once after an update. A fresh install only records the version, and an update from before 0.9.0 is detected by the package's install and update times.

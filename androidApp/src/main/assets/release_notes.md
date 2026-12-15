@@ -1,0 +1,15 @@
+## 0.9.0
+- Hours show as 7h 05m everywhere (and on invoices), so they can't be mistaken for decimal hours. CSV exports keep 7:05 for spreadsheets.
+- Invoice line items look like time entries: no boxes, type straight into the text. Tap Taxed / No tax to switch.
+- Phone numbers are tidied to +1 555-123-4567 (clients, your business, invoices).
+- Invoices say "Created" with the date the invoice was made.
+- Each tab remembers where you were (scroll, selections, a half-built invoice) when you switch tabs.
+- Records: picking a filter with few or no entries no longer jumps the list back to the top.
+- This screen: what's new after each update. Also in Settings › About.
+
+## 0.8.0
+- Companies: each keeps its own clients, projects, rates, entries and invoices. Pick the active one on Home; manage them in Backup & restore; filter by company on Records, Statistics, Clients and Invoices.
+- Your details print at the top right of invoices, with the logo left, right or above them; checkbox to print the logo or not.
+- Swipe the calendar to change week, month or year; swipe Week / Month / Year in Statistics.
+- Tap the left of an entry to select it, the right to select a range.
+- Dropdown search brings up the keyboard; the "Started at" clock follows swipes.

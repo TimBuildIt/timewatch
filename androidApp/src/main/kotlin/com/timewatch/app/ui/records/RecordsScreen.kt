@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.filled.FilterAltOff
 import com.timewatch.shared.time.TimeRange
@@ -124,7 +125,7 @@ fun RecordsScreen() {
         selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
         rangeAnchor = id
     }
-    BackHandler(enabled = selecting) { selectedIds = emptyList() }
+    BackHandler(enabled = selecting && com.timewatch.app.ui.LocalTabShown.current) { selectedIds = emptyList() }
 
     val selection: ClosedRange<LocalDate>? = selStart?.let { s -> LocalDate.parse(s)..LocalDate.parse(selEnd ?: s) }
 
@@ -225,13 +226,25 @@ fun RecordsScreen() {
 
     val listState = rememberLazyListState()
     // A blank space at the end, just tall enough that the date row and filters can always be scrolled to the top.
+    // Without it a short list (a filter with few or no entries) snaps back to the top of the screen. It is sized for
+    // the tallest the list has been, so the list keeps its place when the keyboard closes and the screen grows.
+    val listedIds = listed.map { it.id }
+    // Until the filler is measured for newly listed entries it is a full screen, so nothing snaps meanwhile.
+    val listedKey = remember(listedIds) { Any() }
+    val currentKey by rememberUpdatedState(listedKey)
+    var measuredFor by remember { mutableStateOf<Any?>(null) }
     var fillerPx by remember { mutableIntStateOf(0) }
+    var tallestViewport by remember { mutableIntStateOf(0) }
     LaunchedEffect(listState) {
         snapshotFlow { listState.layoutInfo }.collect { info ->
-            val anchor = info.visibleItemsInfo.firstOrNull { it.index == DATE_ROW_INDEX } ?: return@collect
+            tallestViewport = maxOf(tallestViewport, info.viewportSize.height)
+            val anchor = info.visibleItemsInfo.firstOrNull { it.index == DATE_ROW_INDEX }
             val filler = info.visibleItemsInfo.lastOrNull()?.takeIf { it.index == info.totalItemsCount - 1 }
-            fillerPx = if (filler == null) 0
-                else (info.viewportSize.height - info.afterContentPadding - (filler.offset - anchor.offset)).coerceAtLeast(0)
+            if (anchor != null) {
+                fillerPx = if (filler == null) 0
+                    else (tallestViewport - info.afterContentPadding - (filler.offset - anchor.offset)).coerceAtLeast(0)
+            }
+            measuredFor = currentKey
         }
     }
     val density = LocalDensity.current
@@ -433,7 +446,7 @@ fun RecordsScreen() {
                     HorizontalDivider(Modifier.padding(start = 5.dp), color = MaterialTheme.colorScheme.surfaceVariant)
                 }
             }
-            item(key = "filler") { Spacer(Modifier.height(with(density) { fillerPx.toDp() })) }
+            item(key = "filler") { Spacer(if (measuredFor !== listedKey) Modifier.fillParentMaxHeight() else Modifier.height(with(density) { fillerPx.toDp() })) }
         }
         if (!selecting) FloatingActionButton(
             onClick = { editing = EditTarget.New },

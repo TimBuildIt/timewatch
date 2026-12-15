@@ -476,7 +476,7 @@ private fun ClientDialog(id: String, catalog: Catalog, currency: String, vm: Cat
     var notes by remember { mutableStateOf(client.contact.notes) }
     EditDialog(
         title = "Edit client",
-        onSave = { vm.updateClient(id, name, rateId, ContactInfo(address, phone, email, notes), onClose) },
+        onSave = { vm.updateClient(id, name, rateId, ContactInfo(address, com.timewatch.shared.model.formatPhone(phone), email, notes), onClose) },
         onDelete = { vm.deleteClient(id) },
         deleteWarning = "\"${client.name}\", its projects and their tasks will be removed from the lists. Existing time entries keep them.",
         onClose = onClose,

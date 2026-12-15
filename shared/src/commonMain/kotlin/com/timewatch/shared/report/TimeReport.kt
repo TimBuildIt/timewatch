@@ -8,6 +8,7 @@ import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.pay.Timesheet
 import com.timewatch.shared.time.formatDecimalHours
 import com.timewatch.shared.time.formatHm
+import com.timewatch.shared.time.formatClockHm
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
@@ -94,6 +95,8 @@ data class InvoiceHeader(
     val logoPath: String? = null,
     val logoPosition: LogoPosition = LogoPosition.Left,
     val billTo: com.timewatch.shared.model.ContactInfo = com.timewatch.shared.model.ContactInfo(),
+    /** When the invoice was created; null for one not created yet (printed as today). */
+    val created: kotlinx.datetime.LocalDate? = null,
 )
 
 /** How to export: the columns in order, the header, and an invoice's line items and tax (listed after the time). */
@@ -174,10 +177,10 @@ object CsvExporter {
                 r.start.time.hhmm(),
                 r.end?.let { if (it.date == r.start.date) it.time.hhmm() else "${it.date} ${it.time.hhmm()}" } ?: "running",
                 r.client, r.project, r.task,
-                r.breaks.formatHm(),
-                r.worked.formatHm(),
+                r.breaks.formatClockHm(),
+                r.worked.formatClockHm(),
                 r.worked.formatDecimalHours(),
-                r.overtime.formatHm(),
+                r.overtime.formatClockHm(),
                 if (r.mileageTenths > 0) formatMiles(r.mileageTenths) else "",
                 if (money) r.hourlyRateCents?.let { formatMoney(it, currency) }.orEmpty() else null,
                 if (money) r.amountCents?.let { formatMoney(it, currency) }.orEmpty() else null,
@@ -186,7 +189,7 @@ object CsvExporter {
             )
         }
         line(
-            "Total", "", "", "", "", "", "", report.total.formatHm(), report.total.formatDecimalHours(), report.overtime.formatHm(),
+            "Total", "", "", "", "", "", "", report.total.formatClockHm(), report.total.formatDecimalHours(), report.overtime.formatClockHm(),
             if (report.mileageTenths > 0) formatMiles(report.mileageTenths) else "",
             if (money) "" else null,
             if (money) report.totalAmountCents?.let { formatMoney(it, currency) }.orEmpty() else null,

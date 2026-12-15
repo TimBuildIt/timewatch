@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -98,6 +99,7 @@ fun AppSettings.exportOptions(
     showNotes: Boolean,
     extras: InvoiceExtras,
     billTo: ContactInfo,
+    created: kotlinx.datetime.LocalDate? = null,
 ) = ExportOptions(
     showAmounts = showAmounts,
     showNotes = showNotes,
@@ -109,6 +111,7 @@ fun AppSettings.exportOptions(
         logoPath = InvoiceLogo.file(context).takeIf { hasLogo && printLogo && it.exists() }?.absolutePath,
         logoPosition = logoPosition,
         billTo = billTo,
+        created = created,
     ),
 )
 
@@ -158,7 +161,10 @@ fun InvoiceSettingsContent(settings: AppSettings, store: SettingsStore) {
             OutlinedTextField(
                 settings.business.phone, { v -> store.update { it.copy(business = it.business.copy(phone = v)) } },
                 label = { Text("Phone") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).onFocusChanged { f ->
+                    // Tidied to +1 555-123-4567 when you leave the field.
+                    if (!f.isFocused) store.update { it.copy(business = it.business.copy(phone = com.timewatch.shared.model.formatPhone(it.business.phone))) }
+                },
             )
             OutlinedTextField(
                 settings.business.email, { v -> store.update { it.copy(business = it.business.copy(email = v)) } },

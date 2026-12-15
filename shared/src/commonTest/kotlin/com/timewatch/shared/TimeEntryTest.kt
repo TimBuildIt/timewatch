@@ -6,6 +6,7 @@ import com.timewatch.shared.model.totalWorked
 import com.timewatch.shared.time.Periods
 import com.timewatch.shared.time.formatDecimalHours
 import com.timewatch.shared.time.formatHm
+import com.timewatch.shared.time.formatClockHm
 import com.timewatch.shared.time.formatHms
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.Instant
@@ -69,7 +70,8 @@ class TimeEntryTest {
     fun formatting() {
         val d = 7.hours + 5.minutes + 9.seconds
         assertEquals("7:05:09", d.formatHms())
-        assertEquals("7:05", d.formatHm())
+        assertEquals("7h 05m", d.formatHm())
+        assertEquals("7:05", d.formatClockHm())
         assertEquals("7.09", d.formatDecimalHours())
     }
 }

@@ -2,6 +2,9 @@ package com.timewatch.app.ui.reports
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -172,72 +175,80 @@ fun InvoiceItemsCard(
     }
 }
 
-/** One item in two short lines, like an entry: description and amount, then price, quantity, markup and tax. */
+/**
+ * One item laid out like a time entry, with no boxes: description and amount on the first line,
+ * price × quantity, markup and tax on the second. Every value is typed straight into the text.
+ */
 @Composable
 private fun ItemEditor(d: ItemDraft, currency: String, onChange: (ItemDraft) -> Unit) {
-    Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Dense(
-                d.description, "Description", error = d.description.isBlank() && d.price.isNotBlank(), modifier = Modifier.weight(1f),
-                alignEnd = false, keyboardType = KeyboardType.Text,
-            ) { onChange(d.copy(description = it)) }
-            Text(
-                d.toItem()?.let { formatMoney(it.amountCents, currency) } ?: "—",
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(min = 64.dp),
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Dense(d.price, "Price", d.price.isNotBlank() && d.p == null, Modifier.weight(1.1f), prefix = currency) { onChange(d.copy(price = it)) }
-            Dense(d.qty, "Qty", d.q == null, Modifier.weight(0.8f), prefix = "×") { onChange(d.copy(qty = it)) }
-            Dense(d.markup, "Markup", d.m == null, Modifier.weight(0.9f), prefix = "+", suffix = "%") { onChange(d.copy(markup = it)) }
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                Row(
-                    Modifier.height(36.dp).toggleable(d.taxable, role = Role.Checkbox, onValueChange = { onChange(d.copy(taxable = it)) }),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = d.taxable, onCheckedChange = null, modifier = Modifier.size(28.dp))
-                    Text("Tax", style = MaterialTheme.typography.bodySmall)
-                }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val small = MaterialTheme.typography.bodyMedium
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Box(Modifier.width(5.dp).fillMaxHeight().background(MaterialTheme.colorScheme.tertiary))
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Inline(
+                    d.description, "Description", d.description.isBlank() && d.price.isNotBlank(), MaterialTheme.typography.titleMedium,
+                    Modifier.weight(1f), keyboardType = KeyboardType.Text, fill = true,
+                ) { onChange(d.copy(description = it)) }
+                Text(
+                    d.toItem()?.let { formatMoney(it.amountCents, currency) } ?: "—",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(currency, style = small, color = muted)
+                Inline(d.price, "price", d.price.isNotBlank() && d.p == null, small) { onChange(d.copy(price = it)) }
+                Text("  ×  ", style = small, color = muted)
+                Inline(d.qty, "qty", d.q == null, small) { onChange(d.copy(qty = it)) }
+                Text("     +", style = small, color = muted)
+                Inline(d.markup, "0", d.m == null, small) { onChange(d.copy(markup = it)) }
+                Text("% markup", style = small, color = muted)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (d.taxable) "Taxed" else "No tax",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (d.taxable) MaterialTheme.colorScheme.primary else muted,
+                    modifier = Modifier
+                        .toggleable(d.taxable, role = Role.Switch, onValueChange = { onChange(d.copy(taxable = it)) })
+                        .padding(vertical = 4.dp, horizontal = 2.dp),
+                )
             }
         }
     }
 }
 
-/** A small boxed text field (36 dp) with an optional prefix/suffix; [placeholder] shows while empty. */
+/** Text you can type into in place: no box, just the value (or a dim [placeholder] while empty). */
 @Composable
-private fun Dense(
+private fun Inline(
     value: String,
     placeholder: String,
     error: Boolean,
-    modifier: Modifier,
-    prefix: String? = null,
-    suffix: String? = null,
-    alignEnd: Boolean = true,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Decimal,
+    /** True: take the width given; false: as wide as the text. */
+    fill: Boolean = false,
     onChange: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val align = if (alignEnd) TextAlign.End else TextAlign.Start
     BasicTextField(
         value, onChange,
         singleLine = true,
-        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface, textAlign = align),
+        textStyle = style.copy(color = if (error) colors.error else colors.onSurface),
         keyboardOptions = KeyboardOptions(
             keyboardType = keyboardType,
             capitalization = if (keyboardType == KeyboardType.Text) KeyboardCapitalization.Sentences else KeyboardCapitalization.None,
         ),
         cursorBrush = SolidColor(colors.primary),
-        modifier = modifier.height(36.dp).border(1.dp, if (error) colors.error else colors.outline, RectangleShape),
+        modifier = (if (fill) modifier else modifier.width(IntrinsicSize.Min).widthIn(min = 24.dp)).padding(vertical = 6.dp),
         decorationBox = { inner ->
-            Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (prefix != null && value.isNotEmpty()) Text(prefix, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                Box(Modifier.weight(1f), contentAlignment = if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart) {
-                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    inner()
-                }
-                if (suffix != null && value.isNotEmpty()) Text(suffix, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Box {
+                if (value.isEmpty()) Text(placeholder, style = style, color = if (error) colors.error else colors.onSurfaceVariant.copy(alpha = 0.6f))
+                inner()
             }
         },
     )

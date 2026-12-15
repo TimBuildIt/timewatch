@@ -20,6 +20,7 @@ import android.print.PrintManager
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.timewatch.app.ui.Fmt
+import com.timewatch.shared.model.formatPhone
 import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.model.formatMiles
 import com.timewatch.shared.report.CsvExporter
@@ -237,7 +238,7 @@ private object TimesheetPdf {
                 // Your details, right-aligned at the top right.
                 val detailLines = buildList {
                     if (h.businessName.isNotBlank()) add(h.businessName to name)
-                    listOf(h.business.address, h.business.phone, h.business.email).filter { it.isNotBlank() }
+                    listOf(h.business.address, formatPhone(h.business.phone), h.business.email).filter { it.isNotBlank() }
                         .flatMap { it.lines() }.filter { it.isNotBlank() }.forEach { add(it to text) }
                 }
                 val maxText = 220f
@@ -278,13 +279,13 @@ private object TimesheetPdf {
                 report.clientName?.let {
                     ly += 14f
                     page.canvas.drawText(fit("Bill to: $it", leftWidth, bold), MARGIN, ly, bold)
-                    ly = lines(listOf(h.billTo.address, h.billTo.phone, h.billTo.email), MARGIN, ly, text, leftWidth)
+                    ly = lines(listOf(h.billTo.address, formatPhone(h.billTo.phone), h.billTo.email), MARGIN, ly, text, leftWidth)
                 }
                 ly += 14f
                 page.canvas.drawText("${Fmt.date(report.from)} – ${Fmt.date(report.to)}", MARGIN, ly, text)
                 ly += 12f
-                val generated = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
-                page.canvas.drawText("Date ${Fmt.date(generated.date)}", MARGIN, ly, text)
+                val created = h.created ?: Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+                page.canvas.drawText("Created ${Fmt.date(created)}", MARGIN, ly, text)
                 y = maxOf(ly, rightBottom) + 10f
             }
             header()

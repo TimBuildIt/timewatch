@@ -184,3 +184,17 @@ fun mergeCatalogs(catalogs: Collection<Catalog>): Catalog = when (catalogs.size)
         taxRates = catalogs.flatMap { it.taxRates },
     )
 }
+
+/**
+ * "+1 555-123-4567": the last ten digits as 3-3-4, after the country code (+1 when none was typed).
+ * Anything with fewer than ten or more than fifteen digits, or with letters (an extension), is left as typed.
+ */
+fun formatPhone(raw: String): String {
+    val text = raw.trim()
+    if (text.any { it.isLetter() }) return text
+    val digits = text.filter { it.isDigit() }
+    if (digits.length < 10 || digits.length > 15) return text
+    val country = digits.dropLast(10).ifEmpty { "1" }
+    val n = digits.takeLast(10)
+    return "+$country ${n.substring(0, 3)}-${n.substring(3, 6)}-${n.substring(6)}"
+}

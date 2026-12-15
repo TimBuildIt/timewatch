@@ -133,7 +133,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     var confirmCreate by remember { mutableStateOf(false) }
     var dontAskAgain by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = com.timewatch.app.ui.LocalTabShown.current, onBack = onBack)
     var showAmounts by rememberSaveable { mutableStateOf(true) }
     var showNotes by rememberSaveable { mutableStateOf(true) }
     var pickRange by remember { mutableStateOf(false) }
