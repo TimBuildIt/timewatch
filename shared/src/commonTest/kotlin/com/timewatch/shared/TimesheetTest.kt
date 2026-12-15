@@ -59,6 +59,7 @@ class TimesheetTest {
         // 10 h at $100: 8 regular + 2 overtime at 150% = 800 + 300.
         val ts = Timesheet(listOf(entry(at(14, 7), at(14, 17), "r", 10000)), Periods(tz), now) { if (it == "r") rate else null }
         assertEquals(2.hours, ts.overtime(day(14), day(15)))
+        assertEquals(30000L, ts.overtimeCents(day(14), day(15)))
         assertEquals(110_000, ts.amount(day(14), day(15)))
     }
 

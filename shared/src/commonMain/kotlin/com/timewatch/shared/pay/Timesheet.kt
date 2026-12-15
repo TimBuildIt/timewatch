@@ -20,6 +20,8 @@ data class WorkPiece(
     val overtime: Duration,
     /** Null when the entry has no rate. */
     val amountCents: Long?,
+    /** What the overtime part is worth at the overtime rate (part of [amountCents]); null when the entry has no rate. */
+    val overtimeCents: Long? = null,
 )
 
 /** A day's (or any period's) worked time and money, with the worked time split by billing status. */
@@ -90,7 +92,8 @@ class Timesheet(
                 }
                 val percent = rule?.percent ?: 100
                 val amount = entry.hourlyRateCents?.let { cents -> price(worked - overtime, overtime, cents, percent) }
-                WorkPiece(entry, date, worked, overtime, amount)
+                val overtimeAmount = entry.hourlyRateCents?.let { cents -> price(Duration.ZERO, overtime, cents, percent) }
+                WorkPiece(entry, date, worked, overtime, amount, overtimeAmount)
             }.let { list ->
                 // Miles are billed once, on the entry's first day.
                 val miles = entry.mileageCents ?: return@let list
@@ -136,6 +139,10 @@ class Timesheet(
 
     fun overtime(from: LocalDate, toExclusive: LocalDate, filter: (TimeEntry) -> Boolean = { true }): Duration =
         piecesIn(from, toExclusive, filter).fold(Duration.ZERO) { t, p -> t + p.overtime }
+
+    /** What the overtime in the range is worth at the overtime rate (0 when there is none). */
+    fun overtimeCents(from: LocalDate, toExclusive: LocalDate, filter: (TimeEntry) -> Boolean = { true }): Long =
+        piecesIn(from, toExclusive, filter).sumOf { it.overtimeCents ?: 0L }
 
     /** Null when none of the matching work has a rate. */
     fun amount(from: LocalDate, toExclusive: LocalDate, filter: (TimeEntry) -> Boolean = { true }): Long? =

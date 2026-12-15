@@ -1,3 +1,8 @@
+## 0.10.1
+- Statistics: totals in one card. First row: Total, Hourly, Days worked (with average) and Overtime (hours and dollars). Second row: Paid, Invoiced and Not invoiced.
+- Line items: the Description placeholder is no longer red.
+- Home: the Today, This week and This year tiles stay on one line.
+
 ## 0.10.0
 - Invoice line items: tighter rows, bigger text, a total for each item, "%" instead of "markup", and no color bar.
 - Line items always count in the invoice total, also without a description; the summary at the top of New invoice includes them.

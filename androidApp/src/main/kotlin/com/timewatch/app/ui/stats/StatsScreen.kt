@@ -157,11 +157,9 @@ fun StatsScreen() {
     // Per hour of work only: mileage and line items are left out.
     val effective = if (hours > 0) (((totals.amountCents ?: 0) - mileageCents) / hours).toLong() else null
     val paid = sheet.totals(from, to) { it.billingStatus == com.timewatch.shared.model.BillingStatus.Paid }
-    // Invoiced = on an invoice, paid or not; line items are always on an invoice.
-    val billed = sheet.totals(from, to) { it.billingStatus != com.timewatch.shared.model.BillingStatus.Unbilled }
+    // Invoiced = on an invoice that isn't paid yet (with its line items).
     val awaiting = sheet.totals(from, to) { it.billingStatus == com.timewatch.shared.model.BillingStatus.Invoiced }
     val notBilled = sheet.totals(from, to) { it.billingStatus == com.timewatch.shared.model.BillingStatus.Unbilled }
-    val unpaid = sheet.totals(from, to) { it.billingStatus != com.timewatch.shared.model.BillingStatus.Paid }
     val workedDays = (generateSequence(from) { it.plus(1, DateTimeUnit.DAY) }.takeWhile { it < to && it <= today })
         .count { sheet.worked(it, it.plus(1, DateTimeUnit.DAY)) > Duration.ZERO }
 
@@ -267,6 +265,7 @@ fun StatsScreen() {
                 }
             }
         }
+        // Two rows: the period's totals, then the same work by billing status.
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row {
@@ -275,23 +274,25 @@ fun StatsScreen() {
                         "${totals.worked.formatHm()}\n${formatMoney(amount, currency)}" + if (itemsCents != 0L) "\nincl. ${formatMoney(itemsCents, currency)} items" else "",
                         Modifier.weight(1f),
                     )
-                    Cell("Effective hourly", effective?.let { formatMoney(it, currency) + "/h" } ?: "—", Modifier.weight(1f))
-                    Cell("Days worked", workedDays.toString() + if (workedDays > 0) "\n${(totals.worked / workedDays).formatHm()} avg" else "", Modifier.weight(1f))
+                    Cell("Hourly", effective?.let { formatMoney(it, currency) + "/h" } ?: "—", Modifier.weight(1f))
+                    Cell(
+                        "Days worked",
+                        "$workedDays ${if (workedDays == 1) "day" else "days"}" + if (workedDays > 0) "\n${(totals.worked / workedDays).formatHm()} avg" else "",
+                        Modifier.weight(1f),
+                    )
+                    Cell(
+                        "Overtime",
+                        "${sheet.overtime(from, to).formatHm()}\n${formatMoney(sheet.overtimeCents(from, to), currency)}",
+                        Modifier.weight(1f),
+                        StatusColors.PaidOvertime,
+                    )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                 Row {
                     Cell("Paid", "${paid.worked.formatHm()}\n${formatMoney((paid.amountCents ?: 0) + items(from, to) { it.paid }, currency)}", Modifier.weight(1f), StatusColors.Paid)
-                    Cell("Unpaid", "${unpaid.worked.formatHm()}\n${formatMoney((unpaid.amountCents ?: 0) + items(from, to) { !it.paid }, currency)}", Modifier.weight(1f), StatusColors.Unbilled)
-                    Cell("Paid overtime", paid.paidOvertime.formatHm(), Modifier.weight(1f), StatusColors.PaidOvertime)
+                    Cell("Invoiced", "${awaiting.worked.formatHm()}\n${formatMoney((awaiting.amountCents ?: 0) + items(from, to) { !it.paid }, currency)}", Modifier.weight(1f), StatusColors.Invoiced)
+                    Cell("Not invoiced", "${notBilled.worked.formatHm()}\n${formatMoney(notBilled.amountCents ?: 0, currency)}", Modifier.weight(1f), StatusColors.Unbilled)
                 }
-            }
-        }
-
-        Card(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                Cell("Invoiced", "${billed.worked.formatHm()}\n${formatMoney((billed.amountCents ?: 0) + itemsCents, currency)}", Modifier.weight(1f), StatusColors.Invoiced)
-                Cell("Awaiting payment", "${awaiting.worked.formatHm()}\n${formatMoney((awaiting.amountCents ?: 0) + items(from, to) { !it.paid }, currency)}", Modifier.weight(1f), StatusColors.Invoiced)
-                Cell("Not invoiced", "${notBilled.worked.formatHm()}\n${formatMoney(notBilled.amountCents ?: 0, currency)}", Modifier.weight(1f), StatusColors.Unbilled)
             }
         }
 

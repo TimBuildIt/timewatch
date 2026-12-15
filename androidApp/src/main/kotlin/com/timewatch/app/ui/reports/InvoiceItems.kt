@@ -188,7 +188,7 @@ private fun ItemEditor(d: ItemDraft, currency: String, onChange: (ItemDraft) -> 
         Column(Modifier.weight(1f).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Inline(
-                    d.description, "Description", d.description.isBlank() && d.price.isNotBlank(), MaterialTheme.typography.titleMedium,
+                    d.description, "Description", false, MaterialTheme.typography.titleMedium,
                     Modifier.weight(1f), keyboardType = KeyboardType.Text, fill = true,
                 ) { onChange(d.copy(description = it)) }
                 Text(
