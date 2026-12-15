@@ -193,9 +193,11 @@ fun RecordsScreen() {
     }
 
     // Tap a day to select it, another day to make a range; the next tap clears the selection.
+    // Reads the saved selection itself, not this screen's last-drawn copy: a busy screen (year view, filters) can
+    // take a moment to redraw, and a quick second tap must still see the first.
     fun tap(d: LocalDate) {
-        val s = selection?.start
-        val e = selection?.endInclusive
+        val s = selStart?.let(LocalDate::parse)
+        val e = (selEnd ?: selStart)?.let(LocalDate::parse)
         when {
             s == null -> select(d, d)
             s == e && d != s -> select(minOf(s, d), maxOf(s, d))
@@ -498,7 +500,7 @@ fun RecordsScreen() {
         val catalogs by catalogVm.catalogs.collectAsStateWithLifecycle()
         // Client, project and rate can only change when every chosen entry is from one company.
         val oneCompany = chosen.map { it.accountId }.distinct().singleOrNull()?.let(catalogs::get)
-        BulkEditDialog(chosen, oneCompany, settings.currency, onApply = { edit, status ->
+        BulkEditDialog(chosen, oneCompany, settings.currency, catalogVm, onApply = { edit, status ->
             bulkEditing = false
             guard("Change entries") { ids ->
                 if (!edit.isEmpty) vm.bulkEdit(ids, edit) {}

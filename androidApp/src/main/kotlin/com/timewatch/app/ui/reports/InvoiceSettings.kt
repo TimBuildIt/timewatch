@@ -101,7 +101,10 @@ fun AppSettings.exportOptions(
     extras: InvoiceExtras,
     billTo: ContactInfo,
     created: kotlinx.datetime.LocalDate? = null,
+    groupBy: com.timewatch.shared.report.ReportGrouping = com.timewatch.shared.report.ReportGrouping.None,
 ) = ExportOptions(
+    groupBy = groupBy,
+    firstDayOfWeek = firstDayOfWeek,
     showAmounts = showAmounts,
     showNotes = showNotes,
     extras = extras,

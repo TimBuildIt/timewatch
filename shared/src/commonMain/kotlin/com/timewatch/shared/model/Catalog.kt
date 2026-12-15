@@ -8,6 +8,8 @@ data class Client(
     val defaultRateId: String?,
     val deleted: Boolean,
     val contact: ContactInfo = ContactInfo(),
+    /** Kept, but left out of the Home screen's pickers. */
+    val archived: Boolean = false,
 )
 
 /** Address, phone, email and notes, e.g. of a client (for invoices). */
@@ -21,10 +23,12 @@ data class Project(
     val name: String,
     val defaultRateId: String?,
     val deleted: Boolean,
+    /** Kept, but left out of the Home screen's pickers. */
+    val archived: Boolean = false,
 )
 
 /** A piece of work inside a project. [projectId] is null only for tasks from before tasks belonged to projects. */
-data class Task(val id: String, val projectId: String?, val name: String, val deleted: Boolean)
+data class Task(val id: String, val projectId: String?, val name: String, val deleted: Boolean, val archived: Boolean = false)
 
 /**
  * Overtime rule of a [Rate]: worked time past [dailyMinutes] in a day or [weeklyMinutes] in a week

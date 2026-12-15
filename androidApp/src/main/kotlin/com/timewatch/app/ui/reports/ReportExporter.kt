@@ -27,6 +27,9 @@ import com.timewatch.shared.report.CsvExporter
 import com.timewatch.shared.report.ExportOptions
 import com.timewatch.shared.report.InvoiceColumn
 import com.timewatch.shared.report.LogoPosition
+import com.timewatch.shared.report.ReportGroup
+import com.timewatch.shared.report.ReportGrouping
+import com.timewatch.shared.report.groups
 import com.timewatch.shared.report.TimeReport
 import com.timewatch.shared.time.formatDecimalHours
 import com.timewatch.shared.time.formatHm
@@ -229,20 +232,36 @@ private object TimesheetPdf {
                 }
             }
         }
-        val totals = buildMap {
-            put(columns.first(), "Total")
-            put(InvoiceColumn.Hours, report.total.formatHm())
-            put(InvoiceColumn.DecimalHours, report.total.formatDecimalHours())
-            put(InvoiceColumn.Overtime, if (report.overtime > Duration.ZERO) report.overtime.formatHm() else "")
-            put(InvoiceColumn.Miles, if (report.mileageTenths > 0) formatMiles(report.mileageTenths) else "")
-            if (options.showAmounts) put(InvoiceColumn.Amount, report.totalAmountCents?.let { formatMoney(it, currency) }.orEmpty())
+        fun totalsOf(label: String, worked: Duration, overtime: Duration, miles: Int, amount: Long?) = buildMap {
+            put(columns.first(), label)
+            put(InvoiceColumn.Hours, worked.formatHm())
+            put(InvoiceColumn.DecimalHours, worked.formatDecimalHours())
+            put(InvoiceColumn.Overtime, if (overtime > Duration.ZERO) overtime.formatHm() else "")
+            put(InvoiceColumn.Miles, if (miles > 0) formatMiles(miles) else "")
+            if (options.showAmounts) put(InvoiceColumn.Amount, amount?.let { formatMoney(it, currency) }.orEmpty())
         }.filterKeys { it in columns }
+        val totals = totalsOf("Total", report.total, report.overtime, report.mileageTenths, report.totalAmountCents)
+        // Sections ("Group by"), each with a heading and a subtotal line.
+        val grouping = options.groupBy
+        val grouped = grouping != ReportGrouping.None
+        val groups = report.groups(grouping, options.firstDayOfWeek)
+        val rowIndex = report.rows.withIndex().associate { it.value.entryId to it.index }
+        fun groupTitle(g: ReportGroup) = when (g.by) {
+            ReportGrouping.None -> ""
+            ReportGrouping.Day -> Fmt.dayLong(g.date!!)
+            ReportGrouping.Week -> "Week of ${Fmt.date(g.date!!)}"
+            ReportGrouping.Month -> Fmt.monthYear(g.date!!)
+            ReportGrouping.Client -> g.name.ifBlank { "No client" }
+            ReportGrouping.Project -> g.name.ifBlank { "No project" }
+            ReportGrouping.Task -> g.name.ifBlank { "No task" }
+        }
 
         // ---- Column widths at the base size: numbers and dates as wide as their widest value.
         fun natural(c: InvoiceColumn): Float = maxOf(
             bold.measureText(header(c)),
             rows.maxOfOrNull { text.measureText(it[c].orEmpty()) } ?: 0f,
             totals[c]?.let(bold::measureText) ?: 0f,
+            if (grouped && c == columns.first()) bold.measureText("Subtotal") else 0f,
         ) + PAD
         val naturals = columns.map(::natural)
         val textMin = columns.map { c -> if (isText(c)) maxOf(bold.measureText(header(c)) + PAD, 48f) else 0f }
@@ -385,7 +404,17 @@ private object TimesheetPdf {
         }
 
         newPage()
-        report.rows.forEachIndexed { index, r ->
+        groups.forEach { g ->
+          if (grouped) {
+            // Heading, kept with at least one row and its subtotal.
+            if (y + ROW_H * 3 + 6 > pageH - margin) newPage()
+            y += ROW_H + 4
+            page.canvas.drawText(fit(groupTitle(g), usable, bold), margin, y, bold)
+            y += 2
+            lastDate = null
+          }
+          g.rows.forEach { r ->
+            val index = rowIndex.getValue(r.entryId)
             val values = rows[index]
             // Text columns wrap onto up to three lines instead of being cut.
             val wrapped = columns.indices.associateWith { i ->
@@ -408,6 +437,16 @@ private object TimesheetPdf {
                 y += LINE_H
                 page.canvas.drawText(l, margin + 12f, y, noteText)
             }
+        }
+          if (grouped) {
+            if (y + ROW_H + 4 > pageH - margin) newPage()
+            y += 3
+            page.canvas.drawLine(margin, y, tableRight, y, line)
+            y += ROW_H
+            val sub = totalsOf("Subtotal", g.worked, g.overtime, g.mileageTenths, g.amountCents)
+            columns.forEachIndexed { i, c -> sub[c]?.let { drawCell(i, it, bold) } }
+            y += 4
+          }
         }
         fun room(rows: Int) {
             if (y + ROW_H * rows > pageH - margin) startPage()

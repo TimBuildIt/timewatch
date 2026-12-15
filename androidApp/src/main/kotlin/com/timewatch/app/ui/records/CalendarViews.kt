@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -199,6 +200,9 @@ private fun DayCell(date: LocalDate, days: CalendarDays, showMonth: Boolean = fa
 fun YearCalendar(year: Int, days: CalendarDays, onMonthClick: (LocalDate) -> Unit) {
     val colors = calendarColors()
     val measurer = rememberTextMeasurer(cacheSize = 64)
+    // The screen hands over a new tap function on every update (clock tick, filters). Keying the tap handler on it
+    // restarted the handler each time, dropping taps made meanwhile; read the latest one instead.
+    val onTap by androidx.compose.runtime.rememberUpdatedState(days.onTap)
     Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         (1..12).chunked(3).forEach { months ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -218,11 +222,11 @@ fun YearCalendar(year: Int, days: CalendarDays, onMonthClick: (LocalDate) -> Uni
                             Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(7f / rows)
-                                .pointerInput(cells, days.onTap) {
+                                .pointerInput(cells) {
                                     detectTapGestures { p ->
                                         val col = (p.x / (size.width / 7f)).toInt().coerceIn(0, 6)
                                         val row = (p.y / (size.height / rows.toFloat())).toInt().coerceIn(0, rows - 1)
-                                        cells[row * 7 + col]?.let(days.onTap)
+                                        cells[row * 7 + col]?.let { onTap(it) }
                                     }
                                 },
                         ) {

@@ -44,6 +44,15 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
         clientRate: com.timewatch.shared.data.ClientRateEdit? = null, onDone: () -> Unit = {},
     ) = run({ repo.updateClient(accountId, id, name, defaultRateId, contact, clientRate) }, { onDone() })
 
+    fun setArchived(kind: com.timewatch.shared.data.CatalogKind, ids: Collection<String>, archived: Boolean) =
+        run({ repo.setArchived(kind, ids, archived) }, {})
+
+    fun combine(kind: com.timewatch.shared.data.CatalogKind, keepId: String, others: Collection<String>, onDone: () -> Unit = {}) =
+        run({ repo.combine(accountId, kind, keepId, others) }, { onDone() })
+
+    fun convert(kind: com.timewatch.shared.data.CatalogKind, ids: Collection<String>, to: com.timewatch.shared.data.CatalogKind, parentId: String?, onDone: () -> Unit = {}) =
+        run({ repo.convert(accountId, kind, ids, to, parentId) }, { onDone() })
+
     fun deleteClient(id: String) = run({ repo.deleteClient(accountId, id) }, {})
 
     fun addProject(name: String, clientId: String?, defaultRateId: String? = null, account: String? = null, onAdded: (String) -> Unit = {}) =

@@ -85,6 +85,67 @@ class CatalogTest {
     }
 
     @Test
+    fun combiningClientsMergesProjectsAndMovesEntries() = runTest {
+        val rate = catalog.addRate(account, "Std", 5000)
+        val acme = catalog.addClient(account, "Acme")
+        val acme2 = catalog.addClient(account, "ACME Inc")
+        catalog.updateClient(account, acme2, "ACME Inc", null, clientRate = com.timewatch.shared.data.ClientRateEdit(4000, useByDefault = true))
+        val kitchen = catalog.addProject(account, "Kitchen", acme)
+        val kitchen2 = catalog.addProject(account, "kitchen", acme2)
+        val framing = catalog.addTask(account, "Framing", kitchen2)
+        val deck = catalog.addProject(account, "Deck", acme2)
+        val e1 = entries.addEntry(account, now - 3.hours, now - 2.hours, "", WorkSelection(acme2, kitchen2, framing, rate))
+        val e2 = entries.addEntry(account, now - 2.hours, now - 1.hours, "", WorkSelection(acme2, deck, null, rate))
+
+        catalog.combine(account, com.timewatch.shared.data.CatalogKind.Client, acme, listOf(acme, acme2))
+        val cat = catalog.observe(account).first()
+        assertEquals(listOf("Acme"), cat.activeClients.map { it.name })
+        assertEquals(setOf("Deck", "Kitchen"), cat.projectsFor(acme).map { it.name }.toSet())
+        val newFraming = cat.tasksFor(kitchen).single { it.projectId == kitchen }
+        assertEquals("Framing", newFraming.name)
+        val byId = entries.observeRange(account, everything).first().associateBy { it.id }
+        assertEquals(com.timewatch.shared.model.WorkSelection(acme, kitchen, newFraming.id, rate), byId.getValue(e1).work)
+        assertEquals(acme, byId.getValue(e2).work.clientId)
+        assertEquals(5000, byId.getValue(e2).hourlyRateCents) // rates and amounts stay
+        // Acme had no client rate, so it takes ACME Inc's, and as its default.
+        assertEquals(4000, cat.clientRate(acme)!!.hourlyCents)
+        assertEquals(cat.clientRate(acme)!!.id, cat.client(acme)!!.defaultRateId)
+    }
+
+    @Test
+    fun convertingMovesLevelsUpAndDown() = runTest {
+        val acme = catalog.addClient(account, "Acme")
+        val kitchen = catalog.addProject(account, "Kitchen", acme)
+        val framing = catalog.addTask(account, "Framing", kitchen)
+        val e1 = entries.addEntry(account, now - 3.hours, now - 2.hours, "", WorkSelection(acme, kitchen, framing, null))
+        val e2 = entries.addEntry(account, now - 2.hours, now - 1.hours, "", WorkSelection(acme, kitchen, null, null))
+        val bob = catalog.addClient(account, "Bob")
+        val house = catalog.addProject(account, "House", bob)
+
+        // Project → task of Bob's House: its own task is kept in the name.
+        catalog.convert(account, com.timewatch.shared.data.CatalogKind.Project, listOf(kitchen), com.timewatch.shared.data.CatalogKind.Task, house)
+        var cat = catalog.observe(account).first()
+        assertEquals(setOf("Kitchen", "Kitchen – Framing"), cat.tasksFor(house).map { it.name }.toSet())
+        assertEquals(emptyList(), cat.projectsFor(acme))
+        var byId = entries.observeRange(account, everything).first().associateBy { it.id }
+        assertEquals(bob, byId.getValue(e1).work.clientId)
+        assertEquals("Kitchen – Framing", cat.task(byId.getValue(e1).work.taskId)!!.name)
+        assertEquals("Kitchen", cat.task(byId.getValue(e2).work.taskId)!!.name)
+
+        // That task → its own client: everything moves up.
+        val task = byId.getValue(e1).work.taskId!!
+        catalog.convert(account, com.timewatch.shared.data.CatalogKind.Task, listOf(task), com.timewatch.shared.data.CatalogKind.Client, null)
+        cat = catalog.observe(account).first()
+        val newClient = cat.activeClients.single { it.name == "Kitchen – Framing" }
+        byId = entries.observeRange(account, everything).first().associateBy { it.id }
+        assertEquals(WorkSelection(newClient.id, null, null, null), byId.getValue(e1).work)
+
+        // Archiving.
+        catalog.setArchived(com.timewatch.shared.data.CatalogKind.Client, listOf(bob), true)
+        assertEquals(true, catalog.observe(account).first().client(bob)!!.archived)
+    }
+
+    @Test
     fun entryKeepsRateSnapshotWhenRateChanges() = runTest {
         val rate = catalog.addRate(account, "Std", 6000)
         val id = entries.addEntry(account, now - 2.hours, now - 30.minutes, "", WorkSelection(rateId = rate))

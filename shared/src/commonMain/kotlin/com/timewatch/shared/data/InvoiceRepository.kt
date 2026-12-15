@@ -84,6 +84,7 @@ class InvoiceRepository(
         showAmounts: Boolean,
         showNotes: Boolean,
         extras: InvoiceExtras = InvoiceExtras(),
+        groupBy: com.timewatch.shared.report.ReportGrouping = com.timewatch.shared.report.ReportGrouping.None,
     ): String = withContext(ioContext) {
         // Tax on time is worked out from this invoice's own time.
         val extras = extras.copy(timeCents = totalCents ?: 0)
@@ -114,6 +115,7 @@ class InvoiceRepository(
             if (!extras.isEmpty || extras.taxPercentThousandths != null) {
                 db.invoiceQueries.setExtras(extras.itemsCents, extras.taxRateId, extras.taxPercentThousandths, extras.taxCents, extras.taxOnTime.toLong(), now.ms, id)
             }
+            if (groupBy != com.timewatch.shared.report.ReportGrouping.None) db.invoiceQueries.setGroupBy(groupBy.name, now.ms, id)
             entryIds.chunked(500).forEach { db.timeEntryQueries.updateInvoice(id, now.ms, it) }
             val notPaid = entryIds.chunked(500).flatMap { db.timeEntryQueries.selectByIds(it).executeAsList() }
                 .filter { it.billing_status != BillingStatus.Paid.dbValue }.map { it.id }
@@ -182,4 +184,5 @@ internal fun com.timewatch.shared.db.Invoice.toModel() = Invoice(
     taxPercentThousandths = tax_percent_thousandths,
     taxCents = tax_cents,
     taxOnTime = tax_on_time != 0L,
+    groupBy = com.timewatch.shared.report.ReportGrouping.of(group_by),
 )

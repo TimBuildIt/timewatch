@@ -13,6 +13,8 @@ import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
+import kotlinx.datetime.isoDayNumber
+import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Duration
@@ -106,9 +108,56 @@ data class ExportOptions(
     val extras: com.timewatch.shared.model.InvoiceExtras = com.timewatch.shared.model.InvoiceExtras(),
     val columns: List<InvoiceColumn> = InvoiceColumn.DEFAULT,
     val header: InvoiceHeader = InvoiceHeader(),
+    /** Sections with their own subtotals; [ReportGrouping.None] is one plain list. */
+    val groupBy: ReportGrouping = ReportGrouping.None,
+    /** Where a week starts, for [ReportGrouping.Week]. */
+    val firstDayOfWeek: kotlinx.datetime.DayOfWeek = kotlinx.datetime.DayOfWeek.MONDAY,
 ) {
     /** The columns to print: amounts hidden drops the money columns. */
     val shownColumns: List<InvoiceColumn> get() = columns.filter { showAmounts || !it.isMoney }
+}
+
+/** How an invoice's entries are split into sections, each with a subtotal. */
+enum class ReportGrouping(val label: String) {
+    None("None"), Day("Day"), Week("Week"), Month("Month"), Client("Client"), Project("Project"), Task("Task");
+
+    companion object {
+        fun of(name: String?): ReportGrouping = entries.firstOrNull { it.name == name } ?: None
+    }
+}
+
+/**
+ * One section: [date] is the day / week start / month start for date groupings, [name] the client,
+ * project or task name (blank: none) for the others.
+ */
+data class ReportGroup(val by: ReportGrouping, val date: LocalDate?, val name: String, val rows: List<ReportRow>) {
+    val worked: Duration get() = rows.fold(Duration.ZERO) { t, r -> t + r.worked }
+    val overtime: Duration get() = rows.fold(Duration.ZERO) { t, r -> t + r.overtime }
+    val mileageTenths: Int get() = rows.sumOf { it.mileageTenths }
+    /** Null when none of its rows has an amount. */
+    val amountCents: Long? get() = rows.mapNotNull { it.amountCents }.takeIf { it.isNotEmpty() }?.sum()
+}
+
+/** The report's rows in sections: dates in order; names alphabetically with "none" last. Rows keep their order. */
+fun TimeReport.groups(by: ReportGrouping, firstDayOfWeek: kotlinx.datetime.DayOfWeek = kotlinx.datetime.DayOfWeek.MONDAY): List<ReportGroup> {
+    fun weekStart(d: LocalDate) = d.minus((d.dayOfWeek.isoDayNumber - firstDayOfWeek.isoDayNumber + 7) % 7, DateTimeUnit.DAY)
+    return when (by) {
+        ReportGrouping.None -> listOf(ReportGroup(by, null, "", rows))
+        ReportGrouping.Day, ReportGrouping.Week, ReportGrouping.Month -> rows.groupBy { r ->
+            when (by) {
+                ReportGrouping.Day -> r.date
+                ReportGrouping.Week -> weekStart(r.date)
+                else -> LocalDate(r.date.year, r.date.month, 1)
+            }
+        }.toSortedMap().map { (d, list) -> ReportGroup(by, d, "", list) }
+        ReportGrouping.Client, ReportGrouping.Project, ReportGrouping.Task -> rows.groupBy { r ->
+            when (by) {
+                ReportGrouping.Client -> r.client
+                ReportGrouping.Project -> r.project
+                else -> r.task
+            }
+        }.entries.sortedWith(compareBy({ it.key.isBlank() }, { it.key.lowercase() })).map { (n, list) -> ReportGroup(by, null, n, list) }
+    }
 }
 
 object ReportBuilder {

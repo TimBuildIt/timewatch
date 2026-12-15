@@ -100,11 +100,18 @@ private const val KEEP = "\u0000keep"
  * all selected entries agree, or "(mixed)" — and is only changed when the user picks something.
  */
 @Composable
-fun BulkEditDialog(selected: List<TimeEntry>, companyCatalog: Catalog?, currency: String, onApply: (BulkEdit, BillingStatus?) -> Unit, onDismiss: () -> Unit) {
+fun BulkEditDialog(
+    selected: List<TimeEntry>,
+    companyCatalog: Catalog?,
+    currency: String,
+    /** Adds new clients, projects, tasks and rates (to the entries' company) right from the fields. */
+    catalogVm: com.timewatch.app.ui.CatalogViewModel,
+    onApply: (BulkEdit, BillingStatus?) -> Unit, onDismiss: () -> Unit) {
     var edit by remember { mutableStateOf(BulkEdit()) }
     // Null when the entries are from different companies: then only the status can change.
     val catalog = companyCatalog ?: Catalog()
     var status by remember { mutableStateOf<BillingStatus?>(null) }
+    val account = selected.map { it.accountId }.distinct().singleOrNull()
     fun <T> shared(values: List<T>): T? = values.distinct().singleOrNull()
     fun <T> current(change: Change<T>, values: List<T>): Pair<Boolean, T?> =
         if (change is Change.Set) true to change.value else (values.distinct().size == 1) to shared(values)
@@ -131,20 +138,43 @@ fun BulkEditDialog(selected: List<TimeEntry>, companyCatalog: Catalog?, currency
                         color = MaterialTheme.colorScheme.error,
                     )
                 } else {
-                Field("Client", catalog.activeClients.map { PickerOption(it.id, it.name) }, clientKnown, clientId, catalog.client(clientId)?.name) {
+                Field(
+                    "Client", catalog.activeClients.map { PickerOption(it.id, it.name) }, clientKnown, clientId, catalog.client(clientId)?.name,
+                    onAdd = { name -> catalogVm.addClient(name, account = account) { id -> edit = edit.copy(clientId = Change.Set(id)) } },
+                ) {
                     edit = edit.copy(clientId = Change.Set(it))
                 }
                 val projects = catalog.projectsFor(if (clientKnown) clientId else null).map { p ->
                     PickerOption(p.id, catalog.client(p.clientId)?.let { "${p.name} · ${it.name}" } ?: p.name)
                 }
-                Field("Project", projects, projectKnown, projectId, catalog.project(projectId)?.name) { id ->
+                Field("Project", projects, projectKnown, projectId, catalog.project(projectId)?.name,
+                    onAdd = { name ->
+                        val owner = if (clientKnown) clientId else null
+                        catalogVm.addProject(name, owner, account = account) { id -> edit = edit.copy(projectId = Change.Set(id)) }
+                    },
+                ) { id ->
                     val owner = catalog.project(id)?.clientId
                     edit = edit.copy(projectId = Change.Set(id), clientId = if (owner != null) Change.Set(owner) else edit.clientId)
                 }
                 val tasks = catalog.activeTasks.filter { !projectKnown || it.projectId == null || it.projectId == projectId }
                     .map { t -> PickerOption(t.id, catalog.project(t.projectId)?.let { "${t.name} · ${it.name}" } ?: t.name) }
-                Field("Task", tasks, taskKnown, taskId, catalog.task(taskId)?.name) { edit = edit.copy(taskId = Change.Set(it)) }
-                Field("Rate", catalog.ratesFor(if (clientKnown) clientId else null).map { PickerOption(it.id, it.label(currency)) }, rateKnown, rateId, catalog.rate(rateId)?.label(currency)) {
+                Field(
+                    "Task", tasks, taskKnown, taskId, catalog.task(taskId)?.name,
+                    onAdd = { name ->
+                        if (projectKnown && projectId != null) catalogVm.addTask(name, projectId, account = account) { id -> edit = edit.copy(taskId = Change.Set(id)) }
+                    },
+                    addLabel = { text -> if (projectKnown && projectId != null) "Add \"$text\"" else null },
+                    addHint = "Pick one project first to add tasks",
+                ) { edit = edit.copy(taskId = Change.Set(it)) }
+                Field("Rate", catalog.ratesFor(if (clientKnown) clientId else null).map { PickerOption(it.id, it.label(currency)) }, rateKnown, rateId, catalog.rate(rateId)?.label(currency),
+                    onAdd = { text ->
+                        com.timewatch.shared.money.RateInput.parse(text)?.let { input ->
+                            catalogVm.addRate(input, account = account) { id -> edit = edit.copy(rateId = Change.Set(id)) }
+                        }
+                    },
+                    addLabel = { text -> com.timewatch.shared.money.RateInput.parse(text)?.let { val amount = com.timewatch.shared.money.formatMoney(it.hourlyCents, currency) + "/h"; "Add rate " + if (it.name.isBlank()) amount else "${it.name} · $amount" } },
+                    addHint = "Type a name and amount, e.g. Overtime 85",
+                ) {
                     edit = edit.copy(rateId = Change.Set(it))
                 }
                 Text(
@@ -171,7 +201,17 @@ fun BulkEditDialog(selected: List<TimeEntry>, companyCatalog: Catalog?, currency
 }
 
 @Composable
-private fun Field(label: String, options: List<PickerOption>, known: Boolean, id: String?, name: String?, onPick: (String?) -> Unit) {
+private fun Field(
+    label: String,
+    options: List<PickerOption>,
+    known: Boolean,
+    id: String?,
+    name: String?,
+    onAdd: ((String) -> Unit)? = null,
+    addLabel: (String) -> String? = { "Add \"$it\"" },
+    addHint: String = "",
+    onPick: (String?) -> Unit,
+) {
     Box {
         PickerField(
             label = label,
@@ -180,6 +220,9 @@ private fun Field(label: String, options: List<PickerOption>, known: Boolean, id
             selectedId = if (known) id else KEEP,
             onSelect = onPick,
             noneLabel = "None",
+            onAdd = onAdd,
+            addLabel = addLabel,
+            addHint = addHint,
             modifier = Modifier.fillMaxWidth(),
         )
     }

@@ -11,7 +11,9 @@ CREATE TABLE client (
     address TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL DEFAULT '',
     email TEXT NOT NULL DEFAULT '',
-    notes TEXT NOT NULL DEFAULT ''
+    notes TEXT NOT NULL DEFAULT '',
+    -- Added in schema v9: left out of the Home screen's pickers.
+    archived INTEGER NOT NULL DEFAULT 0
 );
 
 selectAll:
@@ -31,3 +33,6 @@ WHERE id = :id;
 
 softDelete:
 UPDATE client SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1 WHERE id = :id;
+
+setArchived:
+UPDATE client SET archived = :archived, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;

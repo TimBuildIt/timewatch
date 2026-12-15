@@ -1,3 +1,10 @@
+## 0.13.0
+- Invoices: a "Group by" dropdown (day, week, month, client, project or task) splits the PDF into sections, each with its own subtotal
+- Clients tab: long-press to select clients, projects or tasks, then the pencil archives them, combines them into one, or turns them into another type (e.g. a project into a task, a task into a client); entries move with them
+- Archive clients, projects and tasks (checkbox when editing) to keep them off the Home screen's pickers; they stay in records, totals and reports
+- Changing several entries at once can now add a new client, project, task or rate right from its field
+- Calendar: picking a range with quick taps in the year view no longer loses a tap (especially with filters on)
+
 ## 0.12.0
 - Deleting an invoice puts all its entries back to not invoiced, paid ones too
 - A paid invoice's check number, date and note can be edited with the pencil next to them

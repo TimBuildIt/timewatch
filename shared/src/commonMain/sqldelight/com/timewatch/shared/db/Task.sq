@@ -8,7 +8,9 @@ CREATE TABLE task (
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
     pending_sync INTEGER NOT NULL DEFAULT 1,
-    project_id TEXT REFERENCES project(id)
+    project_id TEXT REFERENCES project(id),
+    -- Added in schema v9: left out of the Home screen's pickers.
+    archived INTEGER NOT NULL DEFAULT 0
 );
 
 selectAll:
@@ -27,3 +29,6 @@ UPDATE task SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync =
 softDeleteForProject:
 UPDATE task SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1
 WHERE project_id = :projectId AND deleted_at IS NULL;
+
+setArchived:
+UPDATE task SET archived = :archived, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;

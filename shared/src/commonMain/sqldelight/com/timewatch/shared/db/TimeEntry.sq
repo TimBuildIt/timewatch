@@ -170,3 +170,8 @@ softDelete:
 UPDATE time_entry
 SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1
 WHERE id = :id;
+
+-- Moves an entry to another client / project / task, keeping its rate (used when combining or converting them).
+moveWork:
+UPDATE time_entry SET client_id = :clientId, project_id = :projectId, task_id = :taskId, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;

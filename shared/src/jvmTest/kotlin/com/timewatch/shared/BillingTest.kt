@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
+import com.timewatch.shared.report.groups
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlin.test.Test
@@ -208,6 +209,34 @@ class BillingTest {
         assertEquals(BillingStatus.Unbilled, all().single().billingStatus) // back to not invoiced, paid or not
         assertEquals(null, all().single().invoiceId)
         assertEquals(null, all().single().lockedAmountCents)
+    }
+
+    @Test
+    fun invoiceGroupsHaveSubtotals() = runTest {
+        fun row(id: String, day: Int, client: String, minutes: Int, cents: Long?) = com.timewatch.shared.report.ReportRow(
+            id, LocalDate(2026, 12, day), kotlinx.datetime.LocalDateTime(2026, 12, day, 8, 0), null, client, "", "",
+            kotlin.time.Duration.ZERO, minutes.minutes, kotlin.time.Duration.ZERO, null, cents, "", BillingStatus.Unbilled,
+        )
+        val report = com.timewatch.shared.report.TimeReport(
+            LocalDate(2026, 12, 1), LocalDate(2026, 12, 31), null,
+            listOf(row("a", 7, "Bob", 60, 1000), row("b", 8, "", 30, null), row("c", 14, "acme", 90, 2500), row("d", 15, "Bob", 60, 1000)),
+            emptyList(), 240.minutes, kotlin.time.Duration.ZERO, 4500,
+        )
+        val byClient = report.groups(com.timewatch.shared.report.ReportGrouping.Client)
+        assertEquals(listOf("acme", "Bob", ""), byClient.map { it.name }) // alphabetical, none last
+        assertEquals(120.minutes, byClient[1].worked)
+        assertEquals(2000L, byClient[1].amountCents)
+        assertEquals(null, byClient[2].amountCents)
+        // Weeks starting Monday: Dec 7 and Dec 14, 2026 are Mondays.
+        val byWeek = report.groups(com.timewatch.shared.report.ReportGrouping.Week, kotlinx.datetime.DayOfWeek.MONDAY)
+        assertEquals(listOf(LocalDate(2026, 12, 7), LocalDate(2026, 12, 14)), byWeek.map { it.date })
+        assertEquals(listOf(2, 2), byWeek.map { it.rows.size })
+        assertEquals(1, report.groups(com.timewatch.shared.report.ReportGrouping.Month).size)
+
+        val e1 = entries.addEntry(account, now - 10.hours, now - 9.hours, "", WorkSelection())
+        val inv = invoices.create(account, null, "G-1", LocalDate(2026, 12, 14), null, null, listOf(e1), 1.hours, null, true, true,
+            groupBy = com.timewatch.shared.report.ReportGrouping.Week)
+        assertEquals(com.timewatch.shared.report.ReportGrouping.Week, invoices.get(inv)!!.groupBy)
     }
 
     @Test

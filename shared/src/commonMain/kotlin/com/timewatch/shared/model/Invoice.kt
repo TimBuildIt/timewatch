@@ -31,6 +31,8 @@ data class Invoice(
     val taxCents: Long = 0,
     /** The tax also applied to the time worked. */
     val taxOnTime: Boolean = false,
+    /** How its PDF splits the entries into sections. */
+    val groupBy: com.timewatch.shared.report.ReportGrouping = com.timewatch.shared.report.ReportGrouping.None,
 ) {
     /** Same colors as entries: yellow while waiting for payment, green once paid. */
     val status: BillingStatus get() = if (paid) BillingStatus.Paid else BillingStatus.Invoiced

@@ -42,3 +42,6 @@ WHERE id = :id;
 
 softDelete:
 UPDATE rate SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1 WHERE id = :id;
+
+moveToClient:
+UPDATE rate SET client_id = :clientId, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;

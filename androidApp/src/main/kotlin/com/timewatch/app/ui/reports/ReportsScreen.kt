@@ -136,6 +136,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     BackHandler(enabled = com.timewatch.app.ui.LocalTabShown.current, onBack = onBack)
     var showAmounts by rememberSaveable { mutableStateOf(true) }
     var showNotes by rememberSaveable { mutableStateOf(true) }
+    var groupBy by rememberSaveable { mutableStateOf(com.timewatch.shared.report.ReportGrouping.None) }
     var pickRange by remember { mutableStateOf(false) }
     var draftExtras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
     var editingEntry by remember { mutableStateOf<com.timewatch.shared.model.TimeEntry?>(null) }
@@ -166,14 +167,14 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     val extras = draftExtras.copy(timeCents = report.totalAmountCents ?: 0)
     // Running entries aren't finished, so they never go on an invoice.
     val invoiceIds = report.rows.filter { it.end != null }.map { it.entryId }
-    val options = settings.exportOptions(context, showAmounts, showNotes, extras, catalog.client(clientId)?.contact ?: com.timewatch.shared.model.ContactInfo())
+    val options = settings.exportOptions(context, showAmounts, showNotes, extras, catalog.client(clientId)?.contact ?: com.timewatch.shared.model.ContactInfo(), groupBy = groupBy)
     val canExport = report.rows.isNotEmpty() || extras.items.isNotEmpty()
     fun create() {
         scope.launch {
             val ok = container.runAction {
                 container.invoices.create(
                     accountId, clientId, number, today, from, to, invoiceIds,
-                    report.total, report.totalAmountCents, showAmounts, showNotes, extras,
+                    report.total, report.totalAmountCents, showAmounts, showNotes, extras, groupBy,
                 )
             }
             if (ok) {
@@ -264,6 +265,15 @@ fun InvoiceBuilder(onBack: () -> Unit) {
             Column {
                 OptionRow(if (showAmounts) "Invoice, with dollar amounts" else "Report, no dollar amounts", showAmounts) { showAmounts = it }
                 OptionRow("Show notes", showNotes) { showNotes = it }
+                PickerField(
+                    label = "Group by (each section gets a subtotal)",
+                    options = com.timewatch.shared.report.ReportGrouping.entries.map { PickerOption(it.name, it.label) },
+                    selectedLabel = groupBy.label,
+                    selectedId = groupBy.name,
+                    onSelect = { groupBy = com.timewatch.shared.report.ReportGrouping.of(it) },
+                    noneLabel = null,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                )
                 if (showAmounts) {
                     TaxPicker(extras, catalog, catalogVm) { draftExtras = it }
                     if (extras.taxPercentThousandths != null) OptionRow("Tax applies to time", extras.taxOnTime) { draftExtras = draftExtras.copy(taxOnTime = it) }

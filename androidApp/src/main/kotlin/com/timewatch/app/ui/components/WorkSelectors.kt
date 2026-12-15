@@ -25,12 +25,14 @@ fun WorkSelectors(
     twoColumns: Boolean = true,
     /** Company that new clients, projects, tasks and rates go to; null = the working company. */
     accountId: String? = null,
+    /** Leaves archived clients, projects and tasks out of the lists (the Home screen). */
+    hideArchived: Boolean = false,
 ) {
     val clientName = { id: String? -> catalog.client(id)?.name }
     Pairs(modifier, twoColumns, {
             PickerField(
                 label = "Client",
-                options = catalog.activeClients.map { PickerOption(it.id, it.name) },
+                options = catalog.activeClients.filter { !hideArchived || !it.archived }.map { PickerOption(it.id, it.name) },
                 selectedLabel = catalog.client(work.clientId)?.name,
                 selectedId = work.clientId,
                 onSelect = { onChange(work.withClient(it, catalog)) },
@@ -40,7 +42,7 @@ fun WorkSelectors(
         }, {
             PickerField(
                 label = "Project (optional)",
-                options = catalog.projectsFor(work.clientId).map { p ->
+                options = catalog.projectsFor(work.clientId).filter { p -> !hideArchived || (!p.archived && catalog.client(p.clientId)?.archived != true) }.map { p ->
                     val owner = if (work.clientId == null) clientName(p.clientId) else null
                     PickerOption(p.id, if (owner != null) "${p.name} · $owner" else p.name)
                 },
@@ -55,7 +57,7 @@ fun WorkSelectors(
         }, {
             PickerField(
                 label = "Task (optional)",
-                options = catalog.tasksFor(work.projectId).map { PickerOption(it.id, it.name) },
+                options = catalog.tasksFor(work.projectId).filter { !hideArchived || !it.archived }.map { PickerOption(it.id, it.name) },
                 selectedLabel = catalog.task(work.taskId)?.name,
                 selectedId = work.taskId,
                 onSelect = { onChange(work.withTask(it, catalog)) },

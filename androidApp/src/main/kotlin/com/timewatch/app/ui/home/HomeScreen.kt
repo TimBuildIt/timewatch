@@ -102,7 +102,7 @@ fun HomeScreen() {
     ) {
         item { com.timewatch.app.ui.components.ActiveCompanyChip(timerRunning = state.running != null) }
         item { TimerCard(state) }
-        item { WorkSelectors(catalog, state.work, settings.currency, catalogVm, onChange = vm::setWork, accountId = container.accountId) }
+        item { WorkSelectors(catalog, state.work, settings.currency, catalogVm, onChange = vm::setWork, accountId = container.accountId, hideArchived = true) }
         item {
             Controls(
                 state = state,
