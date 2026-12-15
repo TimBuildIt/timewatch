@@ -198,9 +198,16 @@ class BillingTest {
         assertEquals(2000, all().single().lockedAmountCents)
         assertEquals(1, invoices.observeEntries(inv).first().size)
 
+        invoices.updatePayment(inv, "1234", "", LocalDate(2026, 12, 20))
+        assertEquals("1234", invoices.get(inv)!!.checkNumber)
+        assertEquals(LocalDate(2026, 12, 20), invoices.get(inv)!!.paidOn)
+        assertEquals(BillingStatus.Paid, all().single().billingStatus)
+
         invoices.delete(inv)
         assertEquals(0, invoices.observe(account).first().size)
-        assertEquals(BillingStatus.Paid, all().single().billingStatus) // paid stays paid
+        assertEquals(BillingStatus.Unbilled, all().single().billingStatus) // back to not invoiced, paid or not
+        assertEquals(null, all().single().invoiceId)
+        assertEquals(null, all().single().lockedAmountCents)
     }
 
     @Test

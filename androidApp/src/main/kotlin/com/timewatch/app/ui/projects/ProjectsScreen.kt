@@ -23,6 +23,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -134,25 +136,26 @@ fun ProjectsScreen() {
 
 @Composable
 private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel, stats: CatalogStats, onEdit: (Editing) -> Unit) {
+    // The arrow opens an item's projects or tasks; tapping its name opens its details. Each is separate.
     var expanded by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var details by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var adding by remember { mutableStateOf(false) }
     fun toggle(id: String) {
         expanded = if (id in expanded) expanded - id else expanded + id
+    }
+    fun toggleDetails(id: String) {
+        details = if (id in details) details - id else details + id
     }
     val activeClientIds = catalog.activeClients.map { it.id }.toSet()
     val orphanProjects = catalog.activeProjects.filter { it.clientId == null || it.clientId !in activeClientIds }
     val sharedTasks = catalog.activeTasks.filter { it.projectId == null }
 
-    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
-            Column(Modifier.padding(16.dp)) {
-                QuickAdd("New client") { name -> vm.addClient(name) { id -> expanded = expanded + id } }
-            }
-            HorizontalDivider()
-        }
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
         if (catalog.activeClients.isEmpty() && orphanProjects.isEmpty()) {
             item {
                 Text(
-                    "No clients yet. Type a name above and tap Add, then tap a client to see its totals and add projects.",
+                    "No clients yet. Tap + to add one. Tap a client's name for its details, the arrow for its projects.",
                     modifier = Modifier.padding(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -168,16 +171,18 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
                     subtitle = "${count(projects.size, "project")}  ${count(clientStats.invoices, "invoice")}",
                     expanded = client.id in expanded,
                     onToggle = { toggle(client.id) },
-                    onClick = { toggle(client.id) },
+                    onClick = { toggleDetails(client.id) },
                     stats = clientStats,
                     currency = currency,
                 )
             }
-            if (client.id in expanded) {
+            if (client.id in details) {
                 item(key = "s-${client.id}") {
-                    ItemDetails(clientStats, currency, indent(1), "Edit client") { onEdit(Editing.Client(client.id)) }
+                    ItemDetails(clientStats, currency, indent(1), clientInfo(client, catalog, currency), "Edit client") { onEdit(Editing.Client(client.id)) }
                 }
-                projectRows(projects, catalog, currency, vm, stats, expanded, ::toggle, onEdit)
+            }
+            if (client.id in expanded) {
+                projectRows(projects, catalog, currency, vm, stats, expanded, details, ::toggle, ::toggleDetails, onEdit)
                 item(key = "add-p-${client.id}") {
                     AddRow(level = 1, placeholder = "New project for ${client.name}") { name ->
                         vm.addProject(name, client.id, client.defaultRateId) { id -> expanded = expanded + id }
@@ -189,7 +194,7 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
             item(key = "c-$NO_CLIENT") {
                 TreeRow(0, "No client", "Projects not tied to a client", NO_CLIENT in expanded, { toggle(NO_CLIENT) }, onClick = null)
             }
-            if (NO_CLIENT in expanded) projectRows(orphanProjects, catalog, currency, vm, stats, expanded, ::toggle, onEdit)
+            if (NO_CLIENT in expanded) projectRows(orphanProjects, catalog, currency, vm, stats, expanded, details, ::toggle, ::toggleDetails, onEdit)
         }
         if (sharedTasks.isNotEmpty()) {
             item(key = "c-$SHARED_TASKS") {
@@ -197,11 +202,60 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
             }
             if (SHARED_TASKS in expanded) {
                 items(sharedTasks, key = { "t-${it.id}" }) { task ->
-                    taskRow(1, task, stats, currency, onEdit)
+                    taskRow(1, task, stats, currency, task.id in details, { toggleDetails(task.id) }, onEdit)
                 }
             }
         }
     }
+        FloatingActionButton(
+            onClick = { adding = true },
+            shape = MaterialTheme.shapes.small,
+            containerColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        ) { Icon(Icons.Filled.Add, contentDescription = "New client") }
+    }
+    if (adding) {
+        NewClientDialog(onDismiss = { adding = false }) { name ->
+            adding = false
+            vm.addClient(name) { id -> details = details + id }
+        }
+    }
+}
+
+/** Asks for a new client's name; the rest is filled in with the pencil afterwards. */
+@Composable
+private fun NewClientDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New client") },
+        text = {
+            OutlinedTextField(
+                name, { name = it },
+                label = { Text("Name") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onAdd(name.trim()) }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = { TextButton(onClick = { onAdd(name.trim()) }, enabled = name.isNotBlank()) { Text("Add") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Everything known about a client, for its details panel. Blank fields are left out. */
+private fun clientInfo(client: com.timewatch.shared.model.Client, catalog: Catalog, currency: String): List<Pair<String, String>> {
+    val c = client.contact
+    val clientRate = catalog.clientRate(client.id)
+    return listOfNotNull(
+        c.address.takeIf { it.isNotBlank() }?.let { "Address" to it.trim() },
+        c.phone.takeIf { it.isNotBlank() }?.let { "Phone" to com.timewatch.shared.model.formatPhone(it) },
+        c.email.takeIf { it.isNotBlank() }?.let { "Email" to it.trim() },
+        clientRate?.let { "Client rate" to rateDetail(it, currency) },
+        catalog.rate(client.defaultRateId)?.let { "Default rate" to if (it.id == clientRate?.id) "Client rate" else it.label(currency) },
+        c.notes.takeIf { it.isNotBlank() }?.let { "Notes" to it.trim() },
+    )
 }
 
 private fun LazyListScope.projectRows(
@@ -211,7 +265,9 @@ private fun LazyListScope.projectRows(
     vm: CatalogViewModel,
     stats: CatalogStats,
     expanded: List<String>,
+    details: List<String>,
     toggle: (String) -> Unit,
+    toggleDetails: (String) -> Unit,
     onEdit: (Editing) -> Unit,
 ) {
     projects.forEach { project ->
@@ -224,16 +280,21 @@ private fun LazyListScope.projectRows(
                 subtitle = "${count(tasks.size, "task")}  ${count(projectStats.invoices, "invoice")}",
                 expanded = project.id in expanded,
                 onToggle = { toggle(project.id) },
-                onClick = { toggle(project.id) },
+                onClick = { toggleDetails(project.id) },
                 stats = projectStats,
                 currency = currency,
             )
         }
-        if (project.id in expanded) {
+        if (project.id in details) {
             item(key = "s-${project.id}") {
-                ItemDetails(projectStats, currency, indent(2), "Edit project") { onEdit(Editing.Project(project.id)) }
+                val rate = catalog.rate(project.defaultRateId)
+                ItemDetails(projectStats, currency, indent(2), listOfNotNull(rate?.let { "Default rate" to it.label(currency) }), "Edit project") {
+                    onEdit(Editing.Project(project.id))
+                }
             }
-            items(tasks, key = { "t-${it.id}" }) { task -> taskRow(2, task, stats, currency, onEdit) }
+        }
+        if (project.id in expanded) {
+            items(tasks, key = { "t-${it.id}" }) { task -> taskRow(2, task, stats, currency, task.id in details, { toggleDetails(task.id) }, onEdit) }
             item(key = "add-t-${project.id}") {
                 AddRow(level = 2, placeholder = "New task for ${project.name}") { name -> vm.addTask(name, project.id) }
             }
@@ -245,12 +306,13 @@ private fun indent(level: Int): Dp = 16.dp + 24.dp * level
 
 private fun count(n: Int, one: String) = "$n ${if (n == 1) one else one + "s"}"
 
-/** A task line: name, its invoices, and its totals. Tapping it edits the task. */
+/** A task line: name, its invoices, and its totals. Tapping it opens its details, with a pencil to edit it. */
 @Composable
-private fun taskRow(level: Int, task: com.timewatch.shared.model.Task, stats: CatalogStats, currency: String, onEdit: (Editing) -> Unit) {
+private fun taskRow(level: Int, task: com.timewatch.shared.model.Task, stats: CatalogStats, currency: String, open: Boolean, onToggleDetails: () -> Unit, onEdit: (Editing) -> Unit) {
     val taskStats = stats.byTask[task.id] ?: ItemStats.EMPTY
-    TreeRow(level, task.name, count(taskStats.invoices, "invoice"), null, null, stats = taskStats, currency = currency) {
-        onEdit(Editing.Task(task.id))
+    Column {
+        TreeRow(level, task.name, count(taskStats.invoices, "invoice"), null, null, stats = taskStats, currency = currency, onClick = onToggleDetails)
+        if (open) ItemDetails(taskStats, currency, indent(level + 1), emptyList(), "Edit task") { onEdit(Editing.Task(task.id)) }
     }
 }
 

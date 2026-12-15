@@ -48,6 +48,11 @@ data class DayTotals(
     }
 }
 
+/** One client's worked time and money (0 when the work has no rate). */
+data class ClientTotals(val worked: Duration = Duration.ZERO, val amountCents: Long = 0) {
+    operator fun plus(p: WorkPiece) = ClientTotals(worked + p.worked, amountCents + (p.amountCents ?: 0))
+}
+
 /**
  * The single place that turns entries into per-day worked time and money:
  *  - splits entries into working days following [Periods.dayStart] and [Periods.daySplit];
@@ -163,6 +168,24 @@ class Timesheet(
     fun dayTotals(filter: (TimeEntry) -> Boolean = { true }): Map<LocalDate, DayTotals> {
         val totals = HashMap<LocalDate, DayTotals>()
         pieces.forEach { p -> if (filter(p.entry)) totals[p.date] = (totals[p.date] ?: DayTotals()) + p }
+        return totals
+    }
+
+    /** Worked time and money per client (null = no client) in [from, toExclusive). */
+    fun clientTotals(from: LocalDate, toExclusive: LocalDate, filter: (TimeEntry) -> Boolean = { true }): Map<String?, ClientTotals> {
+        val totals = LinkedHashMap<String?, ClientTotals>()
+        piecesIn(from, toExclusive, filter).forEach { p -> totals[p.entry.work.clientId] = (totals[p.entry.work.clientId] ?: ClientTotals()) + p }
+        return totals
+    }
+
+    /** [clientTotals] for every working day. */
+    fun dayClientTotals(filter: (TimeEntry) -> Boolean = { true }): Map<LocalDate, Map<String?, ClientTotals>> {
+        val totals = HashMap<LocalDate, HashMap<String?, ClientTotals>>()
+        pieces.forEach { p ->
+            if (!filter(p.entry)) return@forEach
+            val day = totals.getOrPut(p.date) { HashMap() }
+            day[p.entry.work.clientId] = (day[p.entry.work.clientId] ?: ClientTotals()) + p
+        }
         return totals
     }
 

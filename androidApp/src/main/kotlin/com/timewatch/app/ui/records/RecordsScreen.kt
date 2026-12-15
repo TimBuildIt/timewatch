@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.FilterChip
@@ -102,6 +103,8 @@ fun RecordsScreen() {
     val today = periods.dateOf(now)
 
     var mode by rememberSaveable { mutableStateOf(CalendarMode.Month) }
+    var coloring by rememberSaveable { mutableStateOf(com.timewatch.app.ui.components.ChartColoring.Status) }
+    var coloringMenu by remember { mutableStateOf(false) }
     var anchor by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(today) }
     var selStart by rememberSaveable { mutableStateOf<String?>(null) }
     var selEnd by rememberSaveable { mutableStateOf<String?>(null) }
@@ -209,7 +212,19 @@ fun RecordsScreen() {
         }
     }
 
-    val days = CalendarDays(periods, today, dayTotals, selection, settings.currency, ::tap)
+    // By client: colored by the visible period's clients, largest first.
+    val clientDays = remember(sheet, clientFilter, projectFilter, taskFilter, statusFilter, coloring) {
+        if (coloring.byClient) sheet.dayClientTotals(matches) else emptyMap()
+    }
+    val visibleClients = remember(clientDays, visibleFrom, visibleTo) {
+        clientDays.filterKeys { it >= visibleFrom && it < visibleTo }.values
+            .flatMap { it.entries }.groupBy({ it.key }, { it.value.worked })
+            .mapValues { (_, l) -> l.fold(Duration.ZERO) { a, b -> a + b } }
+            .filterValues { it > Duration.ZERO }
+            .entries.sortedByDescending { it.value }.map { it.key }
+    }
+    val clientColors = remember(visibleClients) { com.timewatch.app.ui.components.ClientPalette.assign(visibleClients) }
+    val days = CalendarDays(periods, today, dayTotals, selection, settings.currency, ::tap, coloring, clientDays, clientColors)
     val title = when (mode) {
         CalendarMode.Week -> "${Fmt.dayShort(visibleFrom)} – ${Fmt.dayShort(visibleTo.minus(1, DateTimeUnit.DAY))}"
         CalendarMode.Month -> Fmt.monthYear(visibleFrom)
@@ -290,6 +305,20 @@ fun RecordsScreen() {
                     IconButton(onClick = { shift(false) }) {
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous")
                     }
+                    Box {
+                        TextButton(onClick = { coloringMenu = true }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                            Text(coloring.label, maxLines = 1)
+                            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Color days by")
+                        }
+                        androidx.compose.material3.DropdownMenu(coloringMenu, onDismissRequest = { coloringMenu = false }) {
+                            com.timewatch.app.ui.components.ChartColoring.entries.forEach { c ->
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(c.label, fontWeight = if (c == coloring) androidx.compose.ui.text.font.FontWeight.Bold else null) },
+                                    onClick = { coloring = c; coloringMenu = false },
+                                )
+                            }
+                        }
+                    }
                     Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
                     TextButton(onClick = { anchor = today }) { Text("Today") }
                     IconButton(onClick = { shift(true) }) {
@@ -298,6 +327,7 @@ fun RecordsScreen() {
                 }
             }
             item {
+                Column {
                 Box(Modifier.swipePages(onPrevious = { shift(false) }, onNext = { shift(true) })) {
                 when (mode) {
                     CalendarMode.Week -> WeekCalendar(visibleFrom, days)
@@ -306,6 +336,13 @@ fun RecordsScreen() {
                         anchor = month
                         mode = CalendarMode.Month
                     }
+                }
+                }
+                if (coloring.byClient && visibleClients.isNotEmpty()) {
+                    com.timewatch.app.ui.components.ClientLegend(
+                        clientColors.map { (id, color) -> (catalog.client(id)?.name ?: "No client") to color },
+                        Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
                 }
                 }
             }

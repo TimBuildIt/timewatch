@@ -69,9 +69,44 @@ object UpdateCheck {
             )
         } catch (e: org.json.JSONException) {
             throw IOException("Unexpected answer from GitHub", e)
+        } catch (e: SecurityException) {
+            // No INTERNET permission (or it was taken away).
+            throw IOException("Network not allowed", e)
         } finally {
             connection.disconnect()
         }
+    }
+
+    /**
+     * What to tell the user when a check fails. Android (and some phones' own network switches) can keep an app
+     * off the network; that looks like being offline, so when the phone itself is online, say so.
+     */
+    fun failureMessage(context: Context, e: IOException): String {
+        val chain = generateSequence<Throwable>(e) { it.cause }.toList()
+        val denied = chain.any { it is SecurityException || it.message?.contains("EACCES") == true || it.message?.contains("Permission denied") == true }
+        val online = phoneOnline(context)
+        return when {
+            denied || (online && chain.any { it is java.net.UnknownHostException }) ->
+                "Timewatch isn't allowed to use the network. Allow it in Android's app settings (Network or Mobile data & Wi-Fi)."
+            !online -> "No internet connection. If you are online, check that Timewatch is allowed to use the network in Android's app settings."
+            else -> "Couldn't reach GitHub. Try again later."
+        }
+    }
+
+    /** True when Android says the phone has a working internet connection. */
+    private fun phoneOnline(context: Context): Boolean = try {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    } catch (e: SecurityException) {
+        false
+    }
+
+    /** Opens Android's settings page for this app, where its network access can be turned on. */
+    fun openAppSettings(context: Context) {
+        context.startActivity(
+            android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 
     /** True when [remote] ("0.11.0") is a later version than [current]. */

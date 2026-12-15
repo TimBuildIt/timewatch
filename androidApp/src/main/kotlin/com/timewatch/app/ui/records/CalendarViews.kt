@@ -21,6 +21,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import com.timewatch.app.ui.components.ChartColoring
+import com.timewatch.app.ui.components.chartParts
+import com.timewatch.shared.pay.ClientTotals
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -54,8 +58,15 @@ class CalendarDays(
     val selection: ClosedRange<LocalDate>?,
     val currency: String,
     val onTap: (LocalDate) -> Unit,
+    val coloring: ChartColoring = ChartColoring.Status,
+    val clientDays: Map<LocalDate, Map<String?, ClientTotals>> = emptyMap(),
+    val clientColors: Map<String?, Color> = emptyMap(),
 ) {
     fun of(d: LocalDate): DayTotals? = totals[d]?.takeIf { it.worked > Duration.ZERO }
+
+    /** The day's fill, bottom to top: by billing status, or by client. */
+    fun parts(d: LocalDate): List<Pair<Color, Duration>> =
+        of(d)?.let { chartParts(coloring, it, clientDays[d].orEmpty(), clientColors) }.orEmpty()
     fun selected(d: LocalDate) = selection?.contains(d) == true
 }
 
@@ -69,22 +80,13 @@ private fun calendarColors(): CalendarColors {
 }
 
 /**
- * Fills a day like the statistics bars: from the bottom, paid (green, its overtime blue), then
- * invoiced (yellow), then not invoiced (red), each by its share of the day's hours.
+ * Fills a day like the statistics bars, from the bottom, each part by its share of the day:
+ * by status paid (green, its overtime blue), invoiced (yellow), not invoiced (red); or by client.
  */
-private fun DrawScope.drawDayFill(topLeft: Offset, size: Size, day: DayTotals?, empty: Color) {
-    if (day == null) {
-        drawRect(empty, topLeft, size)
-        return
-    }
-    val total = day.worked.toDouble(DurationUnit.SECONDS).takeIf { it > 0 } ?: return drawRect(empty, topLeft, size)
+private fun DrawScope.drawDayFill(topLeft: Offset, size: Size, parts: List<Pair<Color, Duration>>, empty: Color) {
+    val total = parts.sumOf { it.second.toDouble(DurationUnit.SECONDS) }.takeIf { it > 0 } ?: return drawRect(empty, topLeft, size)
     var bottom = topLeft.y + size.height
-    listOf(
-        StatusColors.Paid to day.paid - day.paidOvertime,
-        StatusColors.PaidOvertime to day.paidOvertime,
-        StatusColors.Invoiced to day.invoiced,
-        StatusColors.Unbilled to day.unbilled,
-    ).forEach { (color, part) ->
+    parts.forEach { (color, part) ->
         val h = (part.toDouble(DurationUnit.SECONDS) / total * size.height).toFloat()
         if (h > 0f) {
             drawRect(color, Offset(topLeft.x, bottom - h), Size(size.width, h))
@@ -101,11 +103,15 @@ private fun DrawScope.drawMarks(topLeft: Offset, size: Size, date: LocalDate, da
     }
 }
 
-/** Cells with work are bright, so their text is black; empty cells use the theme's text color. */
-private fun textColor(day: DayTotals?, colors: CalendarColors) = if (day != null) Color.Black else colors.text
+/** Status colors are bright, so text on them is black; client colors can be dark, so white with a shadow. Empty cells use the theme's text color. */
+private fun textColor(day: DayTotals?, colors: CalendarColors, days: CalendarDays) =
+    if (day == null) colors.text else if (days.coloring.byClient) Color.White else Color.Black
+
+private fun textShadow(day: DayTotals?, days: CalendarDays) =
+    if (day != null && days.coloring.byClient) Shadow(Color.Black, Offset(0f, 1f), 3f) else null
 
 private fun Modifier.dayBackground(date: LocalDate, days: CalendarDays, colors: CalendarColors) = drawBehind {
-    drawDayFill(Offset.Zero, size, days.of(date), colors.empty)
+    drawDayFill(Offset.Zero, size, days.parts(date), colors.empty)
     drawMarks(Offset.Zero, size, date, days, colors, 2.dp.toPx())
 }
 
@@ -164,7 +170,8 @@ fun MonthCalendar(month: LocalDate, days: CalendarDays) {
 private fun DayCell(date: LocalDate, days: CalendarDays, showMonth: Boolean = false) {
     val colors = calendarColors()
     val day = days.of(date)
-    val content = textColor(day, colors)
+    val content = textColor(day, colors, days)
+    val shadow = textShadow(day, days)
     Column(
         Modifier
             .fillMaxSize()
@@ -173,12 +180,12 @@ private fun DayCell(date: LocalDate, days: CalendarDays, showMonth: Boolean = fa
             .padding(vertical = 2.dp, horizontal = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (showMonth) Text(Fmt.monthShort(date), color = content, fontSize = 10.sp)
-        Text(date.dayOfMonth.toString(), color = content, style = MaterialTheme.typography.bodyMedium)
+        if (showMonth) Text(Fmt.monthShort(date), color = content, fontSize = 10.sp, style = TextStyle(shadow = shadow))
+        Text(date.dayOfMonth.toString(), color = content, style = MaterialTheme.typography.bodyMedium.copy(shadow = shadow))
         if (day != null) {
-            Text(day.worked.formatHm(), color = content, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(day.worked.formatHm(), color = content, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, style = TextStyle(shadow = shadow))
             day.amountCents?.let {
-                Text(shortMoney(it, days.currency), color = content, fontSize = 10.sp, maxLines = 1)
+                Text(shortMoney(it, days.currency), color = content, fontSize = 10.sp, maxLines = 1, style = TextStyle(shadow = shadow))
             }
         }
     }
@@ -229,14 +236,15 @@ fun YearCalendar(year: Int, days: CalendarDays, onMonthClick: (LocalDate) -> Uni
                                 val topLeft = Offset((i % 7) * cellW, (i / 7) * cellH)
                                 val cell = Size(cellW - gap, cellH - gap)
                                 val day = days.of(date)
-                                drawDayFill(topLeft, cell, day, colors.empty)
+                                drawDayFill(topLeft, cell, days.parts(date), colors.empty)
                                 drawMarks(topLeft, cell, date, days, colors, gap)
-                                val color = textColor(day, colors)
-                                val number = measurer.measure(date.dayOfMonth.toString(), numberStyle)
+                                val color = textColor(day, colors, days)
+                                val shadow = textShadow(day, days)
+                                val number = measurer.measure(date.dayOfMonth.toString(), numberStyle.copy(shadow = shadow))
                                 val top = if (day == null) (cell.height - number.size.height) / 2 else cell.height * 0.02f
                                 drawText(number, color, topLeft + Offset((cell.width - number.size.width) / 2, top))
                                 if (day != null) {
-                                    val hours = measurer.measure(shortHours(day.worked), hoursStyle)
+                                    val hours = measurer.measure(shortHours(day.worked), hoursStyle.copy(shadow = shadow))
                                     drawText(
                                         hours, color,
                                         topLeft + Offset((cell.width - hours.size.width) / 2, top + number.size.height),
@@ -266,3 +274,4 @@ private fun monthCells(month: LocalDate, periods: Periods): List<LocalDate?> {
     val cells = List(leading) { null } + dates
     return cells + List((7 - cells.size % 7) % 7) { null }
 }
+

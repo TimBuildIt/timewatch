@@ -319,11 +319,13 @@ private fun AboutPage(settings: AppSettings, store: SettingsStore) {
     var checking by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
     var found by remember { mutableStateOf<com.timewatch.app.ui.AppRelease?>(null) }
+    var failed by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedButton(
             onClick = {
                 checking = true
                 status = null
+                failed = false
                 scope.launch {
                     status = try {
                         val release = com.timewatch.app.ui.UpdateCheck.latest()
@@ -331,7 +333,8 @@ private fun AboutPage(settings: AppSettings, store: SettingsStore) {
                         if (com.timewatch.app.ui.UpdateCheck.isNewer(release.version, version)) { found = release; "Version ${release.version} is available." }
                         else "You have the latest version."
                     } catch (e: java.io.IOException) {
-                        "Couldn't reach GitHub. Check the internet connection."
+                        failed = true
+                        com.timewatch.app.ui.UpdateCheck.failureMessage(context, e)
                     }
                     checking = false
                 }
@@ -339,8 +342,11 @@ private fun AboutPage(settings: AppSettings, store: SettingsStore) {
             enabled = !checking,
             shape = MaterialTheme.shapes.small,
         ) { Text(if (checking) "Checking…" else "Check now") }
-        status?.let { Hint(it) }
+        if (failed) {
+            TextButton(onClick = { com.timewatch.app.ui.UpdateCheck.openAppSettings(context) }) { Text("App settings") }
+        }
     }
+    status?.let { Hint(it) }
     found?.let { com.timewatch.app.ui.UpdateDialog(it) { found = null } }
 
     HorizontalDivider()

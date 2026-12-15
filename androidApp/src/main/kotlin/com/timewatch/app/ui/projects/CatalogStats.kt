@@ -175,31 +175,33 @@ fun StatsColumns(stats: ItemStats, currency: String) {
 
 /** Shown under an opened client or project: effective rate and miles, then an Edit button. */
 @Composable
-fun ItemDetails(stats: ItemStats, currency: String, indent: Dp, editLabel: String, onEdit: () -> Unit) {
-    Column(
+fun ItemDetails(stats: ItemStats, currency: String, indent: Dp, info: List<Pair<String, String>>, editLabel: String, onEdit: () -> Unit) {
+    Row(
         Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(start = indent, end = 16.dp, top = 8.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .padding(start = indent, top = 8.dp, bottom = 8.dp),
     ) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        info.forEach { (label, value) -> Line(label, value) }
         Line("Effective hourly rate", stats.effectiveHourlyCents?.let { "${formatMoney(it, currency)}/h" } ?: "—")
         Line(
             "Miles",
             if (stats.mileageTenths == 0) "—"
             else "${formatMiles(stats.mileageTenths)} mi" + if (stats.mileageCents > 0) " · ${formatMoney(stats.mileageCents, currency)}" else "",
         )
-        OutlinedButton(onClick = onEdit, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(top = 4.dp)) {
-            Icon(Icons.Filled.Edit, contentDescription = null)
-            Text("  $editLabel")
-        }
+    }
+    androidx.compose.material3.IconButton(onClick = onEdit, modifier = Modifier.align(Alignment.Top)) {
+        Icon(Icons.Filled.Edit, contentDescription = editLabel, tint = MaterialTheme.colorScheme.primary)
+    }
     }
 }
 
 @Composable
 private fun Line(label: String, value: String) {
     Row(Modifier.fillMaxWidth()) {
-        Text(label, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontWeight = FontWeight.SemiBold)
+        // The label keeps its width; a long value wraps in the space left.
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.weight(1f).padding(start = 12.dp))
     }
 }

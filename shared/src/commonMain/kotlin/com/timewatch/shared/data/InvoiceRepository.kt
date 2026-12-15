@@ -141,13 +141,18 @@ class InvoiceRepository(
         }
     }
 
-    /** Removes the invoice from the history. Its entries go back to not invoiced, unless they were paid. */
+    /** Changes how a paid invoice was paid, without touching its entries. */
+    suspend fun updatePayment(invoiceId: String, checkNumber: String, note: String, paidOn: LocalDate?) = withContext(ioContext) {
+        db.invoiceQueries.updatePaid("paid", checkNumber.trim(), note.trim(), paidOn?.toString(), clock.now().ms, invoiceId)
+    }
+
+    /** Removes the invoice from the history. All its entries go back to not invoiced, paid ones too (their amounts unlock). */
     suspend fun delete(invoiceId: String) = withContext(ioContext) {
         val now = clock.now()
         db.transaction {
             val rows = db.timeEntryQueries.selectForInvoice(invoiceId).executeAsList()
             db.timeEntryQueries.clearInvoice(now.ms, invoiceId)
-            entries.applyStatus(rows.filter { it.billing_status != BillingStatus.Paid.dbValue }.map { it.id }, BillingStatus.Unbilled, now)
+            entries.applyStatus(rows.map { it.id }, BillingStatus.Unbilled, now)
             db.invoiceItemQueries.softDeleteForInvoice(now.ms, invoiceId)
             db.invoiceQueries.softDelete(now.ms, invoiceId)
         }

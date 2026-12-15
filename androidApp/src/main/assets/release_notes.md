@@ -1,3 +1,13 @@
+## 0.12.0
+- Deleting an invoice puts all its entries back to not invoiced, paid ones too
+- A paid invoice's check number, date and note can be edited with the pencil next to them
+- Statistics: color the bar charts by Status, Client hrs or Client $ (each client's share of the day's hours or dollars), with the same colors as the client rings
+- Statistics: the first bar chart shows this week (swipe for earlier weeks) instead of the last 7 days
+- Calendar: a dropdown by the left arrow colors days the same three ways, with a client legend under the calendar
+- Clients tab: + button for new clients. The arrow opens projects or tasks; tapping a name shows its details (address, phone, email, rates, notes, totals), with a pencil to edit
+- Update check: a clearer message when Timewatch isn't allowed to use the network, with a button to its app settings
+- Clients tab: long details (like the client rate) no longer squeeze their label
+
 ## 0.11.0
 - Invoice PDFs: columns are sized to what they hold, so totals and amounts are no longer cut off; long client, project and task names wrap
 - Printing draws the invoice for the printer's paper size, so it is centred on the page (Letter in the US)

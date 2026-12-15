@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.AlertDialog
@@ -177,6 +178,7 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
     var confirmDelete by remember { mutableStateOf(false) }
     var showPreview by remember { mutableStateOf(false) }
     var askPaid by remember { mutableStateOf(false) }
+    var editPayment by remember { mutableStateOf(false) }
     val report = remember(entries, invoice, catalog, sheet) { invoiceReport(invoice, entries, catalog, sheet) }
     var extras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
     LaunchedEffect(invoice) { extras = container.invoices.extras(invoice, catalog.taxRate(invoice.taxRateId)?.name.orEmpty()) }
@@ -211,17 +213,22 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
                 Icon(Icons.Filled.Delete, contentDescription = "Delete invoice", tint = MaterialTheme.colorScheme.error)
             }
         }
-        if (invoice.paid && (invoice.checkNumber.isNotBlank() || invoice.paidNote.isNotBlank() || invoice.paidOn != null)) {
-            Text(
-                listOfNotNull(
-                    invoice.paidOn?.let { "Paid ${Fmt.date(it)}" },
-                    invoice.checkNumber.takeIf { it.isNotBlank() }?.let { "Check #$it" },
-                    invoice.paidNote.takeIf { it.isNotBlank() },
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = BillingStatus.Paid.color(),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            )
+        if (invoice.paid) {
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    listOfNotNull(
+                        invoice.paidOn?.let { "Paid ${Fmt.date(it)}" } ?: "Paid",
+                        invoice.checkNumber.takeIf { it.isNotBlank() }?.let { "Check #$it" },
+                        invoice.paidNote.takeIf { it.isNotBlank() },
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = BillingStatus.Paid.color(),
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { editPayment = true }) {
+                    Icon(Icons.Filled.Edit, contentDescription = "Edit payment")
+                }
+            }
         }
         if (entries.isEmpty() && extras.items.isEmpty()) {
             Text("No entries are linked to this invoice.", modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -263,10 +270,16 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
             scope.launch { container.runAction { container.invoices.setPaid(invoice.id, true, check, note, date) } }
         }
     }
+    if (editPayment) {
+        MarkPaidDialog(invoice, editing = true, onDismiss = { editPayment = false }) { check, note, date ->
+            editPayment = false
+            scope.launch { container.runAction { container.invoices.updatePayment(invoice.id, check, note, date) } }
+        }
+    }
     if (confirmDelete) {
         com.timewatch.app.ui.components.ConfirmDeleteDialog(
             title = "Delete invoice ${invoice.number}?",
-            text = "It is removed from the history. Its entries stay, and go back to not invoiced unless they were paid.",
+            text = "It is removed from the history. Its entries stay, and go back to not invoiced, even if they were paid.",
             onConfirm = {
                 confirmDelete = false
                 scope.launch { container.runAction { container.invoices.delete(invoice.id) } }
@@ -290,29 +303,29 @@ private fun invoiceReport(invoice: Invoice, entries: List<TimeEntry>, catalog: C
     return ReportBuilder.build(sheet, from, to, catalog, catalog.client(invoice.clientId)?.name).copy(invoiceNumber = invoice.number)
 }
 
-/** Asks how an invoice was paid before marking it paid. All fields are optional. */
+/** Asks how an invoice was paid before marking it paid, or ([editing]) changes that afterwards. All fields are optional. */
 @Composable
-private fun MarkPaidDialog(invoice: Invoice, onDismiss: () -> Unit, onConfirm: (check: String, note: String, date: kotlinx.datetime.LocalDate) -> Unit) {
+private fun MarkPaidDialog(invoice: Invoice, editing: Boolean = false, onDismiss: () -> Unit, onConfirm: (check: String, note: String, date: kotlinx.datetime.LocalDate) -> Unit) {
     val today = kotlinx.datetime.Clock.System.now().toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()).date
-    var check by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf(today) }
+    var check by remember { mutableStateOf(if (editing) invoice.checkNumber else "") }
+    var note by remember { mutableStateOf(if (editing) invoice.paidNote else "") }
+    var date by remember { mutableStateOf(if (editing) invoice.paidOn ?: today else today) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Mark ${invoice.number} paid") },
+        title = { Text(if (editing) "Payment for ${invoice.number}" else "Mark ${invoice.number} paid") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 DateBox("Paid on", date, { date = it }, Modifier.fillMaxWidth())
                 OutlinedTextField(check, { check = it }, label = { Text("Check number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(note, { note = it }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
-                Text(
+                if (!editing) Text(
                     "Every entry on this invoice is marked paid and keeps its amount.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(check, note, date) }) { Text("Mark paid") } },
+        confirmButton = { TextButton(onClick = { onConfirm(check, note, date) }) { Text(if (editing) "Save" else "Mark paid") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

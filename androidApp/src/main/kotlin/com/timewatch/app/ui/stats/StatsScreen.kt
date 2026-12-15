@@ -70,12 +70,7 @@ private val ALL_TIME = com.timewatch.shared.time.TimeRange(
     kotlinx.datetime.Instant.parse("2200-01-01T00:00:00Z"),
 )
 
-/** Bright, non-status colors for clients in the rings (green, yellow and red mean billing status). */
-private val ClientColors = listOf(
-    Color(0xFF1E88E5), Color(0xFFFB8C00), Color(0xFF8E24AA), Color(0xFF00897B), Color(0xFFD81B60),
-    Color(0xFF3949AB), Color(0xFF00ACC1), Color(0xFFF4511E), Color(0xFF6D4C41), Color(0xFFC0CA33),
-)
-private val NoClientColor = Color(0xFF757575)
+private val NoClientColor = com.timewatch.app.ui.components.ClientPalette.NoClient
 
 @Composable
 fun StatsScreen() {
@@ -113,8 +108,9 @@ fun StatsScreen() {
     var dayPage by rememberSaveable { mutableStateOf(0) }
     var weekPage by rememberSaveable { mutableStateOf(0) }
     var yearPage by rememberSaveable { mutableStateOf(0) }
-    val daysEnd = today.plus(dayPage * 7, DateTimeUnit.DAY)
-    val daysStart = daysEnd.minus(6, DateTimeUnit.DAY)
+    // The days chart is one week, the current one at first (later days of it stay empty).
+    val daysStart = thisWeekStart.plus(dayPage, DateTimeUnit.WEEK)
+    val daysEnd = daysStart.plus(6, DateTimeUnit.DAY)
     val weeksStart = firstWeekStart.plus(weekPage * WEEKS_SHOWN, DateTimeUnit.WEEK)
     val chartYear = today.year + yearPage
     val chartsFrom = minOf(daysStart, weeksStart, LocalDate(chartYear, 1, 1))
@@ -174,10 +170,20 @@ fun StatsScreen() {
         (inPeriod.map { it.work.clientId } + invoices.filter { it.itemsCents != 0L && it.issuedOn >= from && it.issuedOn < to }.map { it.clientId }).distinct().map { id ->
             val t = sheet.totals(from, to) { it.work.clientId == id }
             ClientShare(catalog.client(id)?.name ?: "No client", id, t.worked, (t.amountCents ?: 0) + items(from, to) { it.clientId == id })
-        }.sortedByDescending { it.worked }.mapIndexed { i, s ->
-            s.copy(color = if (s.id == null) NoClientColor else ClientColors[i % ClientColors.size])
+        }.sortedByDescending { it.worked }.let { list ->
+            val colors = com.timewatch.app.ui.components.ClientPalette.assign(list.map { it.id })
+            list.map { it.copy(color = colors.getValue(it.id)) }
         }
     }
+    var coloring by rememberSaveable { mutableStateOf(com.timewatch.app.ui.components.ChartColoring.Status) }
+    // The bars use the rings' colors; clients only in the bars come after, largest first.
+    val chartsTo = maxOf(today, daysEnd).plus(1, DateTimeUnit.DAY)
+    val barColors = remember(byClient, sheet, chartsFrom, chartsTo) {
+        com.timewatch.app.ui.components.ClientPalette.assign(
+            byClient.map { it.id } + sheet.clientTotals(chartsFrom, chartsTo).entries.sortedByDescending { it.value.worked }.map { it.key },
+        )
+    }
+    val barClients = mutableSetOf<String?>()
 
     // Bars: paid at the bottom (overtime part blue), then invoiced, then not invoiced.
     fun bar(label: String, start: LocalDate, end: LocalDate): Bar {
@@ -185,13 +191,13 @@ fun StatsScreen() {
         val cents = (t.amountCents ?: 0) + items(start, end)
         return Bar(
             label, t.worked, amountLabel = cents.takeIf { it > 0 }?.let { shortMoney(it, currency) },
-            parts =
-            listOf(
-                StatusColors.Paid to t.paid - t.paidOvertime,
-                StatusColors.PaidOvertime to t.paidOvertime,
-                StatusColors.Invoiced to t.invoiced,
-                StatusColors.Unbilled to t.unbilled,
-            ),
+            parts = if (!coloring.byClient) com.timewatch.app.ui.components.statusParts(t) else {
+                val clients = sheet.clientTotals(start, end)
+                val extra = invoices.filter { it.itemsCents != 0L && it.issuedOn >= start && it.issuedOn < end }
+                    .groupBy { it.clientId }.mapValues { (_, l) -> l.sumOf { it.itemsCents } }
+                barClients += clients.filterValues { it.worked > Duration.ZERO }.keys
+                com.timewatch.app.ui.components.chartParts(coloring, t, clients, barColors, extra)
+            },
         )
     }
     val last7 = (6 downTo 0).map { back ->
@@ -316,9 +322,25 @@ fun StatsScreen() {
             }
         }
 
-        StatusLegend()
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            com.timewatch.app.ui.components.ChartColoring.entries.forEachIndexed { i, c ->
+                SegmentedButton(
+                    selected = c == coloring,
+                    onClick = { coloring = c },
+                    shape = SegmentedButtonDefaults.itemShape(i, com.timewatch.app.ui.components.ChartColoring.entries.size, MaterialTheme.shapes.small),
+                    icon = {},
+                ) { Text(c.label, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+            }
+        }
+        if (coloring.byClient) {
+            com.timewatch.app.ui.components.ClientLegend(
+                barColors.filterKeys { it in barClients }.map { (id, color) -> (catalog.client(id)?.name ?: "No client") to color },
+            )
+        } else {
+            StatusLegend()
+        }
         ChartCard(
-            if (dayPage == 0) "Last 7 days" else "${Fmt.monthDay(daysStart)} – ${Fmt.monthDay(daysEnd)}",
+            if (dayPage == 0) "This week" else "${Fmt.monthDay(daysStart)} – ${Fmt.monthDay(daysEnd)}",
             last7, atPresent = dayPage == 0, onPrevious = { dayPage-- }, onNext = { if (dayPage < 0) dayPage++ }, onReset = { dayPage = 0 },
         )
         ChartCard(
