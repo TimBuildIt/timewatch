@@ -191,3 +191,12 @@ A company is a `server_account` row. Every client, project, task, rate, entry an
 - **Durations** show as `7h 05m` in the app and PDF. CSV keeps `7:05` (`formatClockHm`) because spreadsheets read it as a time.
 - **Tabs** stay composed once opened and are only hidden (measured, not placed), so each keeps its plain `remember` state. Back handlers inside a tab check `LocalTabShown`.
 - **Release notes** live in `androidApp/src/main/assets/release_notes.md` (newest first, `## version` then `- ` lines). Add the new version's section with each release. The app shows it once after an update. A fresh install only records the version, and an update from before 0.9.0 is detected by the package's install and update times.
+
+## 21. 0.11.0: client rates, tax on time, PDF layout, update check
+
+Migration `7.sqm` is additive:
+
+- **Client rates.** `rate.client_id` marks a client's own rate. It is a normal rate row, so entries copy it and overtime is counted the same way. It is edited in the client dialog, and `Catalog.activeRates` (the rates list) leaves it out. `Catalog.ratesFor(clientId)` offers it first in pickers for that client's work. Its Default switch makes it the client's `default_rate_id`.
+- **Tax on time.** `invoice.tax_on_time`. When it is set, `InvoiceExtras.taxableCents` includes `timeCents`, the time amount. `InvoiceRepository.create` sets `timeCents` from the invoice's own total, so the stored tax can't drift from it.
+- **PDF.** Number and date columns are measured to fit their widest value. Client, project and task share the rest and wrap to 3 lines. If the columns can't fit, the text shrinks (to 55% at least). Exports use Letter in US-style locales and A4 elsewhere. Printing redraws the PDF for the printer's media size in `onLayout`. With amounts hidden, the document is titled "Report" and has no "Bill to:".
+- **Update check.** `UpdateCheck` reads GitHub's `releases/latest` when the app opens, at most once a day. It runs only while the setting is on, and nothing is retried in the background. This is the only network use, and the reason for the `INTERNET` permission.

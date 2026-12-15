@@ -90,7 +90,7 @@ private enum class Category(val title: String, val summary: String, val icon: Im
     Invoices("Invoices", "Your business, logo, columns and their order", Icons.Filled.Receipt),
     Notifications("Notifications", "Running-timer notification", Icons.Filled.Notifications),
     Backup("Backup & restore", "Companies, export, import, Time Tracker import, wipe", Icons.Filled.Backup),
-    About("About", "App version", Icons.Filled.Info),
+    About("About", "Version, updates, what's new", Icons.Filled.Info),
 }
 
 @Composable
@@ -140,7 +140,7 @@ fun SettingsScreen() {
                     settings.timerNotification,
                 ) { v -> store.update { it.copy(timerNotification = v) } }
                 Category.Backup -> BackupPage(container)
-                Category.About -> AboutPage()
+                Category.About -> AboutPage(settings, store)
             }
         }
     }
@@ -302,30 +302,87 @@ private fun BackupPage(container: AppContainer) {
 }
 
 @Composable
-private fun AboutPage() {
+private fun AboutPage(settings: AppSettings, store: SettingsStore) {
     val context = LocalContext.current
-    val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+    val scope = rememberCoroutineScope()
+    val version = remember(context) { com.timewatch.app.ui.WhatsNew.currentVersion(context) }
     Text("Timewatch $version", style = MaterialTheme.typography.titleMedium)
     Hint("All data is stored on this phone. Connecting to a company server comes in a later version.")
-    // Release notes of every version this app knows about, newest first.
-    var showNotes by remember { mutableStateOf<com.timewatch.app.ui.ReleaseNotes?>(null) }
-    val allNotes = remember(context) { com.timewatch.app.ui.WhatsNew.all(context) }
-    if (allNotes.isNotEmpty()) {
-        Section("What's new")
-        allNotes.forEach { n ->
-            Text(
-                "Version ${n.version}",
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                modifier = Modifier.fillMaxWidth().clickable { showNotes = n }.padding(vertical = 10.dp),
-            )
-        }
+
+    HorizontalDivider()
+    Section("Updates", plain = true)
+    SwitchRow(
+        "Check for updates daily",
+        "When the app opens, at most once a day. Only asks GitHub for the latest version; none of your data is sent.",
+        settings.checkUpdates,
+    ) { v -> store.update { it.copy(checkUpdates = v) } }
+    var checking by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var found by remember { mutableStateOf<com.timewatch.app.ui.AppRelease?>(null) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedButton(
+            onClick = {
+                checking = true
+                status = null
+                scope.launch {
+                    status = try {
+                        val release = com.timewatch.app.ui.UpdateCheck.latest()
+                        com.timewatch.app.ui.UpdateCheck.markChecked(context)
+                        if (com.timewatch.app.ui.UpdateCheck.isNewer(release.version, version)) { found = release; "Version ${release.version} is available." }
+                        else "You have the latest version."
+                    } catch (e: java.io.IOException) {
+                        "Couldn't reach GitHub. Check the internet connection."
+                    }
+                    checking = false
+                }
+            },
+            enabled = !checking,
+            shape = MaterialTheme.shapes.small,
+        ) { Text(if (checking) "Checking…" else "Check now") }
+        status?.let { Hint(it) }
     }
-    showNotes?.let { com.timewatch.app.ui.ReleaseNotesDialog(it) { showNotes = null } }
+    found?.let { com.timewatch.app.ui.UpdateDialog(it) { found = null } }
+
+    HorizontalDivider()
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
-    Section("Links")
+    Section("Links", plain = true)
     LinkRow("Report a problem or ask for a feature", "https://github.com/TimBuildIt/timewatch/issues") { uri.openUri(it) }
     LinkRow("Source code", "https://github.com/TimBuildIt/timewatch") { uri.openUri(it) }
+
+    // Release notes of every version this app knows about, newest first, each opening in place.
+    val allNotes = remember(context) { com.timewatch.app.ui.WhatsNew.all(context) }
+    if (allNotes.isNotEmpty()) {
+        HorizontalDivider()
+        Section("What's new", plain = true)
+        var open by rememberSaveable { mutableStateOf(allNotes.first().version) }
+        Column {
+            allNotes.forEach { n ->
+                val expanded = open == n.version
+                Row(
+                    Modifier.fillMaxWidth().clickable { open = if (expanded) "" else n.version }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Version ${n.version}" + if (n.version == version) "  (this version)" else "",
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ExpandArrow(expanded)
+                }
+                if (expanded) {
+                    Column(Modifier.padding(start = 4.dp, bottom = 8.dp)) {
+                        n.items.forEach { item ->
+                            Row(Modifier.padding(vertical = 3.dp)) {
+                                Text("•", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(16.dp))
+                                Text(item, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            }
+        }
+    }
 }
 
 @Composable
@@ -339,8 +396,9 @@ private fun LinkRow(label: String, url: String, open: (String) -> Unit) {
 // ---- Building blocks
 
 @Composable
-private fun Section(title: String) {
-    Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+/** [plain]: a heading in the normal text color, for pages where colored text means a link. */
+private fun Section(title: String, plain: Boolean = false) {
+    Text(title, style = MaterialTheme.typography.titleMedium, color = if (plain) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)
 }
 
 @Composable

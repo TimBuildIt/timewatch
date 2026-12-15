@@ -39,8 +39,10 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     fun addClient(name: String, defaultRateId: String? = null, account: String? = null, onAdded: (String) -> Unit = {}) =
         run({ repo.addClient(account ?: accountId, name, defaultRateId) }, onAdded)
 
-    fun updateClient(id: String, name: String, defaultRateId: String?, contact: com.timewatch.shared.model.ContactInfo? = null, onDone: () -> Unit = {}) =
-        run({ repo.updateClient(accountId, id, name, defaultRateId, contact) }, { onDone() })
+    fun updateClient(
+        id: String, name: String, defaultRateId: String?, contact: com.timewatch.shared.model.ContactInfo? = null,
+        clientRate: com.timewatch.shared.data.ClientRateEdit? = null, onDone: () -> Unit = {},
+    ) = run({ repo.updateClient(accountId, id, name, defaultRateId, contact, clientRate) }, { onDone() })
 
     fun deleteClient(id: String) = run({ repo.deleteClient(accountId, id) }, {})
 

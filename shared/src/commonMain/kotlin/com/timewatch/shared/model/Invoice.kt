@@ -29,6 +29,8 @@ data class Invoice(
     val taxRateId: String? = null,
     val taxPercentThousandths: Long? = null,
     val taxCents: Long = 0,
+    /** The tax also applied to the time worked. */
+    val taxOnTime: Boolean = false,
 ) {
     /** Same colors as entries: yellow while waiting for payment, green once paid. */
     val status: BillingStatus get() = if (paid) BillingStatus.Paid else BillingStatus.Invoiced

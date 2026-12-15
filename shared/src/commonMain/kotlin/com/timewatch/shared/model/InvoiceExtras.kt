@@ -82,9 +82,13 @@ data class InvoiceExtras(
     val taxRateId: String? = null,
     val taxName: String = "",
     val taxPercentThousandths: Long? = null,
+    /** Tax also applies to the time worked ([timeCents]), not only to the items ticked taxable. */
+    val taxOnTime: Boolean = false,
+    /** The time worked on the invoice, taxed when [taxOnTime]. */
+    val timeCents: Long = 0,
 ) {
     val itemsCents: Long get() = items.sumOf { it.amountCents }
-    val taxableCents: Long get() = items.filter { it.taxable }.sumOf { it.amountCents }
+    val taxableCents: Long get() = items.filter { it.taxable }.sumOf { it.amountCents } + if (taxOnTime) timeCents else 0
     val taxCents: Long get() = taxPercentThousandths?.let { taxAmount(taxableCents, it) } ?: 0
     val isEmpty: Boolean get() = items.isEmpty() && taxCents == 0L
 

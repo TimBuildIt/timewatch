@@ -144,7 +144,7 @@ fun BulkEditDialog(selected: List<TimeEntry>, companyCatalog: Catalog?, currency
                 val tasks = catalog.activeTasks.filter { !projectKnown || it.projectId == null || it.projectId == projectId }
                     .map { t -> PickerOption(t.id, catalog.project(t.projectId)?.let { "${t.name} · ${it.name}" } ?: t.name) }
                 Field("Task", tasks, taskKnown, taskId, catalog.task(taskId)?.name) { edit = edit.copy(taskId = Change.Set(it)) }
-                Field("Rate", catalog.activeRates.map { PickerOption(it.id, it.label(currency)) }, rateKnown, rateId, catalog.rate(rateId)?.label(currency)) {
+                Field("Rate", catalog.ratesFor(if (clientKnown) clientId else null).map { PickerOption(it.id, it.label(currency)) }, rateKnown, rateId, catalog.rate(rateId)?.label(currency)) {
                     edit = edit.copy(rateId = Change.Set(it))
                 }
                 Text(

@@ -121,6 +121,23 @@ class BillingTest {
     }
 
     @Test
+    fun taxCanApplyToTheTime() = runTest {
+        // 10% on $40.00 of time and a $10.00 taxable item = $5.00.
+        val extras = InvoiceExtras(listOf(InvoiceItem("Part", 1000, 1000, taxable = true)), null, "Sales", 10_000, taxOnTime = true)
+        assertEquals(100, extras.taxCents)
+        assertEquals(500, extras.copy(timeCents = 4000).taxCents)
+        val e = entries.addEntry(account, now - 2.hours, now, "")
+        val inv = invoices.create(account, null, "INV-9", LocalDate(2026, 12, 14), null, null, listOf(e), 2.hours, 4000, true, true, extras)
+        val saved = invoices.observe(account).first().single { it.id == inv }
+        assertEquals(500, saved.taxCents)
+        assertEquals(4000 + 1000 + 500L, saved.totalCents)
+        val back = invoices.extras(saved, "Sales")
+        assertEquals(true, back.taxOnTime)
+        assertEquals(4000, back.timeCents)
+        assertEquals(500, back.taxCents)
+    }
+
+    @Test
     fun paidEntriesNeverChange() = runTest {
         val rate = catalog.addRate(account, "Std", 2000)
         val paid = entries.addEntry(account, now - 10.hours, now - 8.hours, "", WorkSelection(rateId = rate))

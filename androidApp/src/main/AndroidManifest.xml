@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Only for the update check (Settings › About), which asks GitHub for the latest release. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:name=".TimewatchApp"

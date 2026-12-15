@@ -69,7 +69,7 @@ fun WorkSelectors(
         }, {
             PickerField(
                 label = "Rate",
-                options = catalog.activeRates.map { PickerOption(it.id, it.label(currency)) },
+                options = catalog.ratesFor(work.clientId).map { PickerOption(it.id, it.label(currency)) },
                 selectedLabel = catalog.rate(work.rateId)?.label(currency),
                 selectedId = work.rateId,
                 onSelect = { onChange(work.withRate(it)) },

@@ -58,11 +58,14 @@ data class Rate(
     val hourlyCents: Long,
     val deleted: Boolean,
     val overtime: Overtime = Overtime.NONE,
+    /** Set for a client's own rate: edited on the client and left out of the rates list. */
+    val clientId: String? = null,
 ) {
-    /** "Standard · $75.00/h", or just "$75.00/h" for an unnamed rate. "+OT" when overtime is set. */
+    /** "Standard · $75.00/h", or just "$75.00/h" for an unnamed rate; "Client rate · $75.00/h" for a client's own. "+OT" when overtime is set. */
     fun label(currency: String): String {
         val amount = "${formatMoney(hourlyCents, currency)}/h"
-        val base = if (name.isBlank()) amount else "$name · $amount"
+        val shownName = name.ifBlank { if (clientId != null) "Client rate" else "" }
+        val base = if (shownName.isBlank()) amount else "$shownName · $amount"
         return if (overtime.isConfigured) "$base +OT" else base
     }
 }
@@ -92,7 +95,14 @@ data class Catalog(
     val activeClients: List<Client> by lazy { clients.filterNot { it.deleted }.sortedBy { it.name.lowercase() } }
     val activeProjects: List<Project> by lazy { projects.filterNot { it.deleted }.sortedBy { it.name.lowercase() } }
     val activeTasks: List<Task> by lazy { tasks.filterNot { it.deleted }.sortedBy { it.name.lowercase() } }
-    val activeRates: List<Rate> by lazy { rates.filterNot { it.deleted }.sortedBy { it.hourlyCents } }
+    /** The rates list: shared rates only, not clients' own rates. */
+    val activeRates: List<Rate> by lazy { rates.filter { !it.deleted && it.clientId == null }.sortedBy { it.hourlyCents } }
+
+    /** [clientId]'s own rate, if it has one. */
+    fun clientRate(clientId: String?): Rate? = clientId?.let { id -> rates.firstOrNull { !it.deleted && it.clientId == id } }
+
+    /** Rates to pick from for work for [clientId]: its own rate first, then the rates list. */
+    fun ratesFor(clientId: String?): List<Rate> = listOfNotNull(clientRate(clientId)) + activeRates
     val activeMileageRates: List<MileageRate> by lazy { mileageRates.filterNot { it.deleted }.sortedBy { it.millsPerMile } }
 
     fun client(id: String?): Client? = id?.let(clientsById::get)

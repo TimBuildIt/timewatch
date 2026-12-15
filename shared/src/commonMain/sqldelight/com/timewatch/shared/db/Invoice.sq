@@ -29,7 +29,9 @@ CREATE TABLE invoice (
     items_cents INTEGER NOT NULL DEFAULT 0,
     tax_rate_id TEXT REFERENCES tax_rate(id),
     tax_percent_thousandths INTEGER,
-    tax_cents INTEGER NOT NULL DEFAULT 0
+    tax_cents INTEGER NOT NULL DEFAULT 0,
+    -- Added in schema v8: 1 when the tax also applies to the time worked.
+    tax_on_time INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX invoice_account ON invoice(account_id, issued_on);
@@ -53,7 +55,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1);
 
 setExtras:
 UPDATE invoice SET items_cents = :itemsCents, tax_rate_id = :taxRateId, tax_percent_thousandths = :taxPercent,
-    tax_cents = :taxCents, updated_at = :updatedAt, pending_sync = 1
+    tax_cents = :taxCents, tax_on_time = :taxOnTime, updated_at = :updatedAt, pending_sync = 1
 WHERE id = :id;
 
 updatePaid:

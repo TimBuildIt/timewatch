@@ -1,0 +1,130 @@
+package com.timewatch.app.ui
+
+import android.content.Context
+import android.util.Log
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.LocalDate
+
+/** A release on GitHub. [apkUrl] is the APK to download, when the release has one. */
+data class AppRelease(val version: String, val notes: String, val pageUrl: String, val apkUrl: String?)
+
+/**
+ * Looks for a newer release on GitHub. Only the request itself goes out: nothing about the user or their data.
+ * The automatic check runs when the app opens, at most once a day, and never retries in the background.
+ */
+object UpdateCheck {
+    private const val LATEST = "https://api.github.com/repos/TimBuildIt/timewatch/releases/latest"
+    private const val PREFS = "updates"
+    private const val LAST_DAY = "lastCheckDay"
+
+    fun dueToday(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(LAST_DAY, -1) != LocalDate.now().toEpochDay()
+
+    fun markChecked(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(LAST_DAY, LocalDate.now().toEpochDay()).apply()
+    }
+
+    /** The latest release. Throws [IOException] when GitHub can't be reached. */
+    suspend fun latest(): AppRelease = withContext(Dispatchers.IO) {
+        val connection = URL(LATEST).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 10_000
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            connection.setRequestProperty("User-Agent", "Timewatch-Android")
+            if (connection.responseCode != 200) throw IOException("GitHub answered ${connection.responseCode}")
+            val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+            val assets = json.optJSONArray("assets")
+            val apk = (0 until (assets?.length() ?: 0)).map { assets!!.getJSONObject(it) }
+                .firstOrNull { it.optString("name").endsWith(".apk") }?.optString("browser_download_url")
+            AppRelease(
+                version = json.optString("tag_name").removePrefix("v"),
+                notes = json.optString("body"),
+                pageUrl = json.optString("html_url"),
+                apkUrl = apk,
+            )
+        } catch (e: org.json.JSONException) {
+            throw IOException("Unexpected answer from GitHub", e)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** True when [remote] ("0.11.0") is a later version than [current]. */
+    fun isNewer(remote: String, current: String): Boolean {
+        fun parts(v: String) = v.trim().removePrefix("v").split('.', '-').map { it.toIntOrNull() ?: 0 }
+        val a = parts(remote)
+        val b = parts(current)
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }
+            val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
+    }
+}
+
+/** When the app opens: checks for an update once a day (if turned on) and offers it. */
+@Composable
+fun UpdateCheckOnLaunch(enabled: Boolean) {
+    val context = LocalContext.current
+    var found by remember { mutableStateOf<AppRelease?>(null) }
+    LaunchedEffect(enabled) {
+        if (!enabled || !UpdateCheck.dueToday(context)) return@LaunchedEffect
+        try {
+            val release = UpdateCheck.latest()
+            UpdateCheck.markChecked(context)
+            if (UpdateCheck.isNewer(release.version, WhatsNew.currentVersion(context))) found = release
+        } catch (e: IOException) {
+            // Offline or GitHub unreachable: try again the next time the app opens.
+            Log.i("Timewatch", "Update check failed: ${e.message}")
+        }
+    }
+    found?.let { UpdateDialog(it) { found = null } }
+}
+
+@Composable
+fun UpdateDialog(release: AppRelease, onClose: () -> Unit) {
+    val uri = LocalUriHandler.current
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Timewatch ${release.version} is available") },
+        text = {
+            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                Text(
+                    release.notes.lines().filter { it.isNotBlank() && !it.startsWith("#") }.joinToString("\n") { it.replace(Regex("^[-*] "), "• ") }
+                        .ifBlank { "A newer version is ready to download." },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onClose(); uri.openUri(release.apkUrl ?: release.pageUrl) }, shape = MaterialTheme.shapes.small) { Text("Download") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Later") } },
+    )
+}

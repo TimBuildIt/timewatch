@@ -71,6 +71,9 @@ data class AppSettings(
     /** Companies left out of every screen. */
     val hiddenAccounts: Set<String> = emptySet(),
     /** Company shown on Records, Statistics, Clients and Invoices; null = all shown companies. */
+    // About
+    /** Look for a new version when the app opens, at most once a day. */
+    val checkUpdates: Boolean = true,
     val companyFilter: String? = null,
 ) {
     val shownInvoiceColumns: List<InvoiceColumn> get() = invoiceColumns.filter { it.second }.map { it.first }
@@ -127,6 +130,7 @@ class SettingsStore(context: Context) {
             .putString("activeAccountId", next.activeAccountId)
             .putStringSet("hiddenAccounts", next.hiddenAccounts)
             .putString("companyFilter", next.companyFilter)
+            .putBoolean("checkUpdates", next.checkUpdates)
             .apply()
         _settings.value = next
     }
@@ -158,6 +162,7 @@ class SettingsStore(context: Context) {
             activeAccountId = prefs.getString("activeAccountId", null),
             hiddenAccounts = prefs.getStringSet("hiddenAccounts", null)?.toSet().orEmpty(),
             companyFilter = prefs.getString("companyFilter", null),
+            checkUpdates = prefs.getBoolean("checkUpdates", true),
         )
     }
 

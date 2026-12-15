@@ -469,25 +469,105 @@ private fun rateOptions(catalog: Catalog, currency: String) = catalog.activeRate
 private fun ClientDialog(id: String, catalog: Catalog, currency: String, vm: CatalogViewModel, onClose: () -> Unit) {
     val client = catalog.client(id) ?: return onClose()
     var name by remember { mutableStateOf(client.name) }
-    var rateId by remember { mutableStateOf(client.defaultRateId) }
+    val own = catalog.clientRate(id)
+    var rateId by remember { mutableStateOf(client.defaultRateId?.takeIf { it != own?.id }) }
+    var ownAmount by remember { mutableStateOf(own?.let { formatMoney(it.hourlyCents, "").replace(",", "") }.orEmpty()) }
+    var ownDefault by remember { mutableStateOf(own != null && client.defaultRateId == own.id) }
+    var overtimeOn by remember { mutableStateOf(own?.overtime?.isConfigured == true) }
+    var daily by remember { mutableStateOf(own?.overtime?.dailyMinutes?.let(::hours) ?: if (own?.overtime?.isConfigured == true) "" else "8") }
+    var weekly by remember { mutableStateOf(own?.overtime?.weeklyMinutes?.let(::hours) ?: if (own?.overtime?.isConfigured == true) "" else "40") }
+    var percent by remember { mutableStateOf((own?.overtime?.percent ?: 150).toString()) }
+    var applyToExisting by remember { mutableStateOf(false) }
+    val ownCents = parseMoneyToCents(ownAmount)
+    val ownValid = ownAmount.isBlank() || ownCents != null
+    val dailyMinutes = parseHours(daily)
+    val weeklyMinutes = parseHours(weekly)
+    val percentValue = percent.trim().toIntOrNull()?.takeIf { it >= 100 }
+    val overtimeValid = !overtimeOn || (dailyMinutes.isSuccess && weeklyMinutes.isSuccess && percentValue != null &&
+        (dailyMinutes.getOrNull() != null || weeklyMinutes.getOrNull() != null))
     var address by remember { mutableStateOf(client.contact.address) }
     var phone by remember { mutableStateOf(client.contact.phone) }
     var email by remember { mutableStateOf(client.contact.email) }
     var notes by remember { mutableStateOf(client.contact.notes) }
     EditDialog(
         title = "Edit client",
-        onSave = { vm.updateClient(id, name, rateId, ContactInfo(address, com.timewatch.shared.model.formatPhone(phone), email, notes), onClose) },
+        onSave = {
+            if (ownValid && (ownCents == null || overtimeValid)) {
+                val overtime = if (overtimeOn) Overtime(dailyMinutes.getOrNull(), weeklyMinutes.getOrNull(), percentValue!!) else Overtime.NONE
+                val edit = com.timewatch.shared.data.ClientRateEdit(ownCents, overtime, ownDefault && ownCents != null, applyToExisting)
+                vm.updateClient(
+                    id, name, if (ownDefault && ownCents != null) null else rateId,
+                    ContactInfo(address, com.timewatch.shared.model.formatPhone(phone), email, notes),
+                    // Untouched when the client never had its own rate and none was typed.
+                    edit.takeIf { own != null || ownCents != null }, onClose,
+                )
+            }
+        },
         onDelete = { vm.deleteClient(id) },
         deleteWarning = "\"${client.name}\", its projects and their tasks will be removed from the lists. Existing time entries keep them.",
         onClose = onClose,
     ) {
         OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        PickerField(
-            label = "Default rate",
-            options = rateOptions(catalog, currency),
-            selectedLabel = catalog.rate(rateId)?.label(currency),
-            onSelect = { rateId = it },
+        Text("Client rate", style = MaterialTheme.typography.titleSmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+                ownAmount, { ownAmount = it },
+                label = { Text("Per hour ($currency)") },
+                placeholder = { Text("None") },
+                singleLine = true,
+                isError = !ownValid,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f),
+            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Switch(checked = ownDefault && ownCents != null, onCheckedChange = { ownDefault = it }, enabled = ownCents != null)
+                Text("Default", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        if (ownCents != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Overtime", modifier = Modifier.weight(1f))
+                Switch(checked = overtimeOn, onCheckedChange = { overtimeOn = it })
+            }
+            if (overtimeOn) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        daily, { daily = it }, label = { Text("After h/day") }, singleLine = true, isError = dailyMinutes.isFailure,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        weekly, { weekly = it }, label = { Text("After h/week") }, singleLine = true, isError = weeklyMinutes.isFailure,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
+                    )
+                }
+                OutlinedTextField(
+                    percent, { percent = it }, label = { Text("Overtime pay (% of rate)") }, singleLine = true, isError = percentValue == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (own != null) {
+                Row(
+                    Modifier.fillMaxWidth().toggleable(applyToExisting, role = Role.Checkbox, onValueChange = { applyToExisting = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = applyToExisting, onCheckedChange = null)
+                    Text("Also apply changes to existing unpaid entries", modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+        Text(
+            "E.g. your pay as an employee. Not on the rates list; offered only for this client. Default picks it automatically for this client's hours.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (!(ownDefault && ownCents != null)) {
+            PickerField(
+                label = "Default rate",
+                options = rateOptions(catalog, currency),
+                selectedLabel = catalog.rate(rateId)?.label(currency),
+                onSelect = { rateId = it },
+            )
+        }
         OutlinedTextField(address, { address = it }, label = { Text("Address") }, minLines = 2, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(
             phone, { phone = it }, label = { Text("Phone") }, singleLine = true,
@@ -525,7 +605,7 @@ private fun ProjectDialog(id: String, catalog: Catalog, currency: String, vm: Ca
         )
         PickerField(
             label = "Default rate",
-            options = rateOptions(catalog, currency),
+            options = catalog.ratesFor(clientId).map { PickerOption(it.id, it.label(currency)) },
             selectedLabel = catalog.rate(rateId)?.label(currency),
             onSelect = { rateId = it },
             noneLabel = "Use client's rate",

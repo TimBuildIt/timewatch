@@ -20,6 +20,16 @@ import kotlinx.datetime.Clock
 import kotlin.coroutines.CoroutineContext
 import kotlin.uuid.Uuid
 
+/** A client's own rate as edited on the client. [hourlyCents] null removes it. */
+data class ClientRateEdit(
+    val hourlyCents: Long?,
+    val overtime: Overtime = Overtime.NONE,
+    /** Picked by default for this client's work. */
+    val useByDefault: Boolean = false,
+    /** Also copy a changed amount onto existing unpaid entries with this rate. */
+    val applyToExisting: Boolean = false,
+)
+
 /**
  * Clients, projects, tasks and rates. Adding a name that already exists (ignoring case) returns
  * the existing item instead of creating a duplicate. Deletes are soft so history keeps its names.
@@ -54,6 +64,7 @@ class CatalogRepository(
                 Rate(
                     it.id, it.name, it.hourly_cents, it.deleted_at != null,
                     Overtime(it.overtime_daily_minutes?.toInt(), it.overtime_weekly_minutes?.toInt(), it.overtime_percent.toInt()),
+                    clientId = it.client_id,
                 )
             },
             mileageRates = mileage.map { MileageRate(it.id, it.name, it.mills_per_mile, it.deleted_at != null) },
@@ -70,12 +81,45 @@ class CatalogRepository(
         newId().also { db.clientQueries.insert(it, accountId, clean, defaultRateId, now(), now()) }
     }
 
-    suspend fun updateClient(accountId: String, id: String, name: String, defaultRateId: String?, contact: ContactInfo? = null) = write {
+    /**
+     * Saves the client. With [clientRate] its own rate is also added, changed or removed; when that rate is used
+     * by default it becomes the client's default rate instead of [defaultRateId].
+     */
+    suspend fun updateClient(
+        accountId: String, id: String, name: String, defaultRateId: String?, contact: ContactInfo? = null, clientRate: ClientRateEdit? = null,
+    ) = write {
         val clean = requireName(name)
         if (db.clientQueries.selectAll(accountId).executeAsList()
                 .any { it.id != id && it.deleted_at == null && it.name.equals(clean, ignoreCase = true) }
         ) throw TimeTrackingException("A client named \"$clean\" already exists.")
-        db.clientQueries.update(clean, defaultRateId, now(), id)
+        var defaultRate = defaultRateId
+        clientRate?.let { edit ->
+            val now = now()
+            val existing = db.rateQueries.selectAll(accountId).executeAsList().firstOrNull { it.client_id == id && it.deleted_at == null }
+            val o = edit.overtime
+            val rateId = when {
+                edit.hourlyCents == null -> { existing?.let { db.rateQueries.softDelete(now, it.id) }; null }
+                existing != null -> {
+                    requireAmount(edit.hourlyCents); requireOvertime(o)
+                    db.rateQueries.update(existing.name, edit.hourlyCents, o.dailyMinutes?.toLong(), o.weeklyMinutes?.toLong(), o.percent.toLong(), now, existing.id)
+                    if (edit.applyToExisting) {
+                        db.timeEntryQueries.applyRate(edit.hourlyCents, o.dailyMinutes?.toLong(), o.weeklyMinutes?.toLong(), o.percent.toLong(), now, existing.id)
+                    }
+                    existing.id
+                }
+                else -> {
+                    requireAmount(edit.hourlyCents); requireOvertime(o)
+                    newId().also {
+                        db.rateQueries.insertForClient(
+                            it, accountId, id, edit.hourlyCents, o.dailyMinutes?.toLong(), o.weeklyMinutes?.toLong(), o.percent.toLong(), now, now,
+                        )
+                    }
+                }
+            }
+            if (edit.useByDefault && rateId != null) defaultRate = rateId
+            else if (defaultRate != null && defaultRate == existing?.id) defaultRate = null
+        }
+        db.clientQueries.update(clean, defaultRate, now(), id)
         contact?.let { c -> db.clientQueries.updateContact(c.address.trim(), c.phone.trim(), c.email.trim(), c.notes.trim(), now(), id) }
     }
 
@@ -144,7 +188,7 @@ class CatalogRepository(
         requireOvertime(overtime)
         val clean = name.trim()
         db.rateQueries.selectAll(accountId).executeAsList()
-            .firstOrNull { it.deleted_at == null && it.hourly_cents == hourlyCents && it.name.equals(clean, ignoreCase = true) }
+            .firstOrNull { it.deleted_at == null && it.client_id == null && it.hourly_cents == hourlyCents && it.name.equals(clean, ignoreCase = true) }
             ?.let { return@write it.id }
         newId().also {
             db.rateQueries.insert(

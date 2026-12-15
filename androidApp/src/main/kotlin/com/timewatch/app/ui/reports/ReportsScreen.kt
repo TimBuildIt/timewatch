@@ -137,7 +137,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     var showAmounts by rememberSaveable { mutableStateOf(true) }
     var showNotes by rememberSaveable { mutableStateOf(true) }
     var pickRange by remember { mutableStateOf(false) }
-    var extras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
+    var draftExtras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
     var editingEntry by remember { mutableStateOf<com.timewatch.shared.model.TimeEntry?>(null) }
     var showSettings by remember { mutableStateOf(false) }
 
@@ -162,6 +162,8 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     val report = remember(sheet, from, to, clientId, projectId, taskId, status, periods, number) {
         ReportBuilder.build(sheet, from, to, catalog, clientName, matches).copy(invoiceNumber = number.trim().ifEmpty { null })
     }
+    // The line items and tax, with this report's time (taxed when the tax applies to time).
+    val extras = draftExtras.copy(timeCents = report.totalAmountCents ?: 0)
     // Running entries aren't finished, so they never go on an invoice.
     val invoiceIds = report.rows.filter { it.end != null }.map { it.entryId }
     val options = settings.exportOptions(context, showAmounts, showNotes, extras, catalog.client(clientId)?.contact ?: com.timewatch.shared.model.ContactInfo())
@@ -257,11 +259,15 @@ fun InvoiceBuilder(onBack: () -> Unit) {
             }
         }
         item { SummaryCard(report, from, to, settings.currency, extras) }
-        item { InvoiceItemsCard(extras, report.totalAmountCents ?: 0, catalog, catalogVm, settings.currency) { extras = it } }
+        item { InvoiceItemsCard(extras, report.totalAmountCents ?: 0, catalog, catalogVm, settings.currency) { draftExtras = it } }
         item {
             Column {
-                OptionRow("Show dollar amounts", showAmounts) { showAmounts = it }
-                OptionRow("Show notes column", showNotes) { showNotes = it }
+                OptionRow(if (showAmounts) "Invoice, with dollar amounts" else "Report, no dollar amounts", showAmounts) { showAmounts = it }
+                OptionRow("Show notes", showNotes) { showNotes = it }
+                if (showAmounts) {
+                    TaxPicker(extras, catalog, catalogVm) { draftExtras = it }
+                    if (extras.taxPercentThousandths != null) OptionRow("Tax applies to time", extras.taxOnTime) { draftExtras = draftExtras.copy(taxOnTime = it) }
+                }
             }
         }
         item {
@@ -402,7 +408,8 @@ private fun SummaryCard(report: TimeReport, from: LocalDate, to: LocalDate, curr
                 if (!extras.isEmpty) {
                     Text(
                         buildString {
-                            append("Time ${formatMoney(time, currency)} · Items ${formatMoney(extras.itemsCents, currency)}")
+                            append("Time ${formatMoney(time, currency)}")
+                            if (extras.items.isNotEmpty()) append(" · Items ${formatMoney(extras.itemsCents, currency)}")
                             if (extras.taxCents != 0L) append(" · Tax ${formatMoney(extras.taxCents, currency)}")
                         },
                         style = MaterialTheme.typography.bodySmall,

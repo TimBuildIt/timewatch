@@ -1,0 +1,7 @@
+-- Schema v7 -> v8 (app 0.11.0): a client's own rate, and tax on an invoice's time.
+-- Additive only; existing rates belong to no client and existing invoices taxed only their items.
+
+-- Set for a client's own rate (edited on the client, left out of the rates list).
+ALTER TABLE rate ADD COLUMN client_id TEXT REFERENCES client(id);
+-- 1 when the invoice's tax also applies to the time worked, not only to taxable items.
+ALTER TABLE invoice ADD COLUMN tax_on_time INTEGER NOT NULL DEFAULT 0;

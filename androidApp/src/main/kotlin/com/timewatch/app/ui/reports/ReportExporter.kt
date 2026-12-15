@@ -64,7 +64,8 @@ object ReportExporter {
             val file = File(reportsDir(context), "${baseName(report)}.pdf")
             TimesheetPdf.write(report, currency, options, file)
             val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
-            printManager.print(file.nameWithoutExtension, PdfFileAdapter(file), null)
+            val adapter = PdfPrintAdapter(file) { paper -> TimesheetPdf.write(report, currency, options, file, paper) }
+            printManager.print(file.nameWithoutExtension, adapter, null)
         } catch (e: IOException) {
             Log.e("Timewatch", "Print failed", e)
             onError("Couldn't prepare the document: ${e.message}")
@@ -120,15 +121,45 @@ object ReportExporter {
     }
 }
 
-/** Hands an existing PDF file to the print framework. */
-private class PdfFileAdapter(private val file: File) : PrintDocumentAdapter() {
+/** A paper size in PDF points (1/72 inch), and the margin around the content. */
+private data class PaperSize(val width: Int, val height: Int, val margin: Float = 40f) {
+    companion object {
+        val LETTER = PaperSize(612, 792)
+        val A4 = PaperSize(595, 842)
+
+        /** Letter where it is the usual paper (US, Canada, Mexico and a few more), A4 elsewhere. */
+        fun forLocale(): PaperSize =
+            if (java.util.Locale.getDefault().country in setOf("US", "CA", "MX", "PH", "CL", "CO", "VE", "GT", "PR")) LETTER else A4
+    }
+}
+
+/**
+ * Hands the PDF to the print framework, drawn again for the paper the printer is set to, so it is
+ * centred and nothing is cut off at the edges.
+ */
+private class PdfPrintAdapter(private val file: File, private val draw: (PaperSize) -> Unit) : PrintDocumentAdapter() {
     override fun onLayout(
         oldAttributes: PrintAttributes?, newAttributes: PrintAttributes, cancel: CancellationSignal?,
         callback: LayoutResultCallback, extras: Bundle?,
     ) {
         if (cancel?.isCanceled == true) return callback.onLayoutCancelled()
+        try {
+            val media = newAttributes.mediaSize
+            val margins = newAttributes.minMargins
+            val paper = if (media == null) PaperSize.forLocale() else {
+                val w = media.widthMils * 72 / 1000
+                val h = media.heightMils * 72 / 1000
+                // At least the printer's own unprintable edge, so the page isn't shrunk off-centre to fit.
+                val edge = margins?.let { maxOf(it.leftMils, it.rightMils, it.topMils, it.bottomMils) * 72f / 1000f } ?: 0f
+                PaperSize(minOf(w, h), maxOf(w, h), maxOf(36f, edge + 18f))
+            }
+            draw(paper)
+        } catch (e: IOException) {
+            Log.e("Timewatch", "Print layout failed", e)
+            return callback.onLayoutFailed(e.message)
+        }
         val info = PrintDocumentInfo.Builder(file.name).setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build()
-        callback.onLayoutFinished(info, oldAttributes != newAttributes)
+        callback.onLayoutFinished(info, true)
     }
 
     override fun onWrite(pages: Array<out PageRange>, destination: ParcelFileDescriptor, cancel: CancellationSignal?, callback: WriteResultCallback) {
@@ -142,50 +173,105 @@ private class PdfFileAdapter(private val file: File) : PrintDocumentAdapter() {
     }
 }
 
-/** Paginated A4 invoice / timesheet drawn with the platform PDF API (no extra dependencies). */
+/**
+ * Paginated invoice / report drawn with the platform PDF API (no extra dependencies).
+ * Columns are sized to what they hold, so numbers are never cut; text columns share the rest and wrap.
+ */
 private object TimesheetPdf {
-    private const val PAGE_W = 595
-    private const val PAGE_H = 842
-    private const val MARGIN = 40f
     private const val ROW_H = 15f
+    private const val LINE_H = 11f
+    private const val PAD = 8f
+    private const val BASE_TEXT = 9f
 
     private enum class Align { Left, Right }
 
-    /** [width] null = shares what is left of the page with the other flexible columns. */
-    private class Col(val kind: InvoiceColumn, val width: Float?, val align: Align = Align.Left, val weight: Float = 1f)
-
-    private fun columnFor(c: InvoiceColumn, timeW: Float) = when (c) {
-        InvoiceColumn.Date -> Col(c, 56f)
-        InvoiceColumn.Time -> Col(c, timeW)
-        InvoiceColumn.Client -> Col(c, null, weight = 1f)
-        InvoiceColumn.Project -> Col(c, null, weight = 1.2f)
-        InvoiceColumn.Task -> Col(c, null, weight = 1f)
-        InvoiceColumn.Rate -> Col(c, 46f, Align.Right)
-        InvoiceColumn.Hours -> Col(c, 40f, Align.Right)
-        InvoiceColumn.Break -> Col(c, 36f, Align.Right)
-        InvoiceColumn.Overtime -> Col(c, 46f, Align.Right)
-        InvoiceColumn.Miles -> Col(c, 34f, Align.Right)
-        InvoiceColumn.DecimalHours -> Col(c, 40f, Align.Right)
-        InvoiceColumn.Status -> Col(c, 48f)
-        InvoiceColumn.Amount -> Col(c, 58f, Align.Right)
+    private fun isText(c: InvoiceColumn) = c == InvoiceColumn.Client || c == InvoiceColumn.Project || c == InvoiceColumn.Task
+    private fun alignOf(c: InvoiceColumn) = when (c) {
+        InvoiceColumn.Rate, InvoiceColumn.Hours, InvoiceColumn.Break, InvoiceColumn.Overtime, InvoiceColumn.Miles,
+        InvoiceColumn.DecimalHours, InvoiceColumn.Amount -> Align.Right
+        else -> Align.Left
     }
 
-    fun write(report: TimeReport, currency: String, options: ExportOptions, file: File) {
+    fun write(report: TimeReport, currency: String, options: ExportOptions, file: File, paper: PaperSize = PaperSize.forLocale()) {
+        val pageW = paper.width
+        val pageH = paper.height
+        val margin = paper.margin
+        val usable = pageW - 2 * margin
+        val isReport = !options.showAmounts
+
         val title = Paint().apply { textSize = 18f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
-        val text = Paint().apply { textSize = 9f; isAntiAlias = true }
+        val text = Paint().apply { textSize = BASE_TEXT; isAntiAlias = true }
         val bold = Paint(text).apply { typeface = Typeface.DEFAULT_BOLD }
-        val noteText = Paint(text).apply { textSize = 8f; color = Color.rgb(90, 90, 90) }
+        val noteText = Paint(text).apply { textSize = BASE_TEXT - 1; color = Color.rgb(90, 90, 90) }
         val line = Paint().apply { strokeWidth = 0.5f }
 
-        // "08:15 – 17:30", or "22:15 – 02:00 (17)" when it ends on another day.
-        val timeW = if (Fmt.hour24) 82f else 104f
-        val chosen = options.shownColumns.ifEmpty { listOf(InvoiceColumn.Date, InvoiceColumn.Hours) }.map { columnFor(it, timeW) }
-        val fixed = chosen.sumOf { (it.width ?: 0f).toDouble() }.toFloat()
-        val free = (PAGE_W - 2 * MARGIN - fixed).coerceAtLeast(0f)
-        val weights = chosen.filter { it.width == null }.sumOf { it.weight.toDouble() }.toFloat()
-        val widths = chosen.map { it.width ?: if (weights > 0) free * it.weight / weights else 0f }
-        val xs = widths.runningFold(MARGIN) { x, w -> x + w }
-        val tableRight = xs.last()
+        // ---- What every cell says, worked out first so the columns can be sized to it.
+        val columns = options.shownColumns.ifEmpty { listOf(InvoiceColumn.Date, InvoiceColumn.Hours) }
+        fun header(c: InvoiceColumn) = if (c == InvoiceColumn.DecimalHours) "Hours" else c.label
+        var lastDate: kotlinx.datetime.LocalDate? = null
+        val rows = report.rows.map { r ->
+            val end = r.end?.let { if (it.date == r.start.date) Fmt.time(it.time) else "${Fmt.time(it.time)} (${it.date.dayOfMonth})" } ?: "running"
+            columns.associateWith { c ->
+                when (c) {
+                    InvoiceColumn.Date -> Fmt.dayShort(r.date)
+                    InvoiceColumn.Time -> "${Fmt.time(r.start.time)} – $end"
+                    InvoiceColumn.Client -> r.client
+                    InvoiceColumn.Project -> r.project
+                    InvoiceColumn.Task -> r.task
+                    InvoiceColumn.Rate -> r.hourlyRateCents?.let { formatMoney(it, currency) }.orEmpty()
+                    InvoiceColumn.Hours -> r.worked.formatHm()
+                    InvoiceColumn.Break -> if (r.breaks > Duration.ZERO) r.breaks.formatHm() else ""
+                    InvoiceColumn.Overtime -> if (r.overtime > Duration.ZERO) r.overtime.formatHm() else ""
+                    InvoiceColumn.Miles -> if (r.mileageTenths > 0) formatMiles(r.mileageTenths) else ""
+                    InvoiceColumn.DecimalHours -> r.worked.formatDecimalHours()
+                    InvoiceColumn.Status -> r.billingStatus.label
+                    InvoiceColumn.Amount -> r.amountCents?.let { formatMoney(it, currency) }.orEmpty()
+                }
+            }
+        }
+        val totals = buildMap {
+            put(columns.first(), "Total")
+            put(InvoiceColumn.Hours, report.total.formatHm())
+            put(InvoiceColumn.DecimalHours, report.total.formatDecimalHours())
+            put(InvoiceColumn.Overtime, if (report.overtime > Duration.ZERO) report.overtime.formatHm() else "")
+            put(InvoiceColumn.Miles, if (report.mileageTenths > 0) formatMiles(report.mileageTenths) else "")
+            if (options.showAmounts) put(InvoiceColumn.Amount, report.totalAmountCents?.let { formatMoney(it, currency) }.orEmpty())
+        }.filterKeys { it in columns }
+
+        // ---- Column widths at the base size: numbers and dates as wide as their widest value.
+        fun natural(c: InvoiceColumn): Float = maxOf(
+            bold.measureText(header(c)),
+            rows.maxOfOrNull { text.measureText(it[c].orEmpty()) } ?: 0f,
+            totals[c]?.let(bold::measureText) ?: 0f,
+        ) + PAD
+        val naturals = columns.map(::natural)
+        val textMin = columns.map { c -> if (isText(c)) maxOf(bold.measureText(header(c)) + PAD, 48f) else 0f }
+        val fixedSum = columns.indices.filterNot { isText(columns[it]) }.sumOf { naturals[it].toDouble() }.toFloat()
+        val needed = fixedSum + textMin.sum()
+        // Too many columns for the paper: everything gets smaller rather than cut.
+        val scale = if (needed > usable) (usable / needed).coerceAtLeast(0.55f) else 1f
+        if (scale < 1f) listOf(text, bold, noteText).forEach { it.textSize *= scale }
+        val widths = naturals.map { it * scale }.toMutableList()
+        val textCols = columns.indices.filter { isText(columns[it]) }
+        var free = usable - columns.indices.filterNot { it in textCols }.sumOf { widths[it].toDouble() }.toFloat()
+        if (textCols.isEmpty()) {
+            // Only fixed columns: spread them over the full width, so the table lines up with the header.
+            val sum = widths.sum()
+            if (sum < usable) widths.indices.forEach { widths[it] = widths[it] * usable / sum }
+        } else {
+            // Text columns: the narrow ones get what they need, the rest share what is left (and wrap).
+            var left = textCols.sortedBy { widths[it] }
+            while (left.isNotEmpty()) {
+                val share = free / left.size
+                val i = left.first()
+                if (widths[i] <= share) { free -= widths[i]; left = left.drop(1) }
+                else { left.forEach { widths[it] = maxOf(share, textMin[it] * scale) }; free = 0f; left = emptyList() }
+            }
+            // Room to spare goes to the text columns.
+            if (free > 0) textCols.forEach { widths[it] += free / textCols.size }
+        }
+        val xs = widths.runningFold(margin) { x, w -> x + w }
+        val tableRight = margin + usable
 
         val doc = PdfDocument()
         var pageNo = 0
@@ -198,21 +284,21 @@ private object TimesheetPdf {
             return if (n < value.length) value.take((n - 1).coerceAtLeast(0)) + "…" else value
         }
 
-        fun cell(i: Int, value: String, paint: Paint = text) {
-            val v = fit(value, widths[i] - 5, paint)
-            if (chosen[i].align == Align.Right) page.canvas.drawText(v, xs[i] + widths[i] - 5 - paint.measureText(v), y, paint)
-            else page.canvas.drawText(v, xs[i], y, paint)
+        fun drawCell(i: Int, value: String, paint: Paint, atY: Float = y) {
+            if (value.isEmpty()) return
+            val last = i == columns.lastIndex
+            if (alignOf(columns[i]) == Align.Right) {
+                val v = fit(value, widths[i] - PAD / 2, paint)
+                page.canvas.drawText(v, xs[i] + widths[i] - (if (last) 0f else PAD) - paint.measureText(v), atY, paint)
+            } else {
+                page.canvas.drawText(fit(value, widths[i] - PAD / 2, paint), xs[i], atY, paint)
+            }
         }
 
-        fun cell(kind: InvoiceColumn, value: String, paint: Paint = text) {
-            val i = chosen.indexOfFirst { it.kind == kind }
-            if (i >= 0) cell(i, value, paint)
-        }
-
-        fun header() {
+        fun tableHeader() {
             y += ROW_H
-            chosen.forEachIndexed { i, c -> cell(i, if (c.kind == InvoiceColumn.DecimalHours) "Hours" else c.kind.label, bold) }
-            page.canvas.drawLine(MARGIN, y + 4, tableRight, y + 4, line)
+            columns.forEachIndexed { i, c -> drawCell(i, header(c), bold) }
+            page.canvas.drawLine(margin, y + 4, tableRight, y + 4, line)
             y += 4
         }
 
@@ -226,40 +312,46 @@ private object TimesheetPdf {
             return ly
         }
 
-        fun newPage() {
+        fun startPage() {
             if (pageNo > 0) doc.finishPage(page)
             pageNo++
-            page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create())
-            y = MARGIN
+            page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNo).create())
+            y = margin
+        }
+
+        fun newPage() {
+            startPage()
+            lastDate = null
             if (pageNo == 1) {
                 val h = options.header
-                val right = PAGE_W - MARGIN
+                val right = pageW - margin
                 val name = Paint(bold).apply { textSize = 12f }
+                val small = Paint(text).apply { textSize = BASE_TEXT }
                 // Your details, right-aligned at the top right.
                 val detailLines = buildList {
                     if (h.businessName.isNotBlank()) add(h.businessName to name)
                     listOf(h.business.address, formatPhone(h.business.phone), h.business.email).filter { it.isNotBlank() }
-                        .flatMap { it.lines() }.filter { it.isNotBlank() }.forEach { add(it to text) }
+                        .flatMap { it.lines() }.filter { it.isNotBlank() }.forEach { add(it to small) }
                 }
-                val maxText = 220f
+                val maxText = minOf(220f, usable / 2)
                 val textW = detailLines.maxOfOrNull { (l, p) -> minOf(p.measureText(l), maxText) } ?: 0f
                 val textH = detailLines.sumOf { (_, p) -> if (p === name) 15.0 else 12.0 }.toFloat()
                 val logo = h.logoPath?.let(android.graphics.BitmapFactory::decodeFile)
                 val logoSize = logo?.let { bmp ->
-                    val scale = minOf(60f / bmp.height, 140f / bmp.width)
-                    android.graphics.PointF(bmp.width * scale, bmp.height * scale)
+                    val s = minOf(60f / bmp.height, 140f / bmp.width)
+                    android.graphics.PointF(bmp.width * s, bmp.height * s)
                 }
                 val gap = 10f
                 var textRight = right
-                var textTop = MARGIN
+                var textTop = margin
                 var logoRect: android.graphics.RectF? = null
                 if (logo != null && logoSize != null) {
                     val (lw, lh) = logoSize.x to logoSize.y
                     logoRect = when {
-                        detailLines.isEmpty() -> android.graphics.RectF(right - lw, MARGIN, right, MARGIN + lh)
-                        h.logoPosition == LogoPosition.Above -> android.graphics.RectF(right - lw, MARGIN, right, MARGIN + lh).also { textTop = it.bottom + 6f }
-                        h.logoPosition == LogoPosition.Right -> android.graphics.RectF(right - lw, MARGIN, right, MARGIN + lh).also { textRight = it.left - gap }
-                        else -> android.graphics.RectF(right - textW - gap - lw, MARGIN, right - textW - gap, MARGIN + lh)
+                        detailLines.isEmpty() -> android.graphics.RectF(right - lw, margin, right, margin + lh)
+                        h.logoPosition == LogoPosition.Above -> android.graphics.RectF(right - lw, margin, right, margin + lh).also { textTop = it.bottom + 6f }
+                        h.logoPosition == LogoPosition.Right -> android.graphics.RectF(right - lw, margin, right, margin + lh).also { textRight = it.left - gap }
+                        else -> android.graphics.RectF(right - textW - gap - lw, margin, right - textW - gap, margin + lh)
                     }
                     page.canvas.drawBitmap(logo, null, logoRect, Paint().apply { isFilterBitmap = true })
                 }
@@ -269,114 +361,126 @@ private object TimesheetPdf {
                     val v = fit(l, maxText, p)
                     page.canvas.drawText(v, textRight - p.measureText(v), ty, p)
                 }
-                val rightBottom = maxOf(if (detailLines.isEmpty()) MARGIN else textTop + textH, logoRect?.bottom ?: MARGIN)
+                val rightBottom = maxOf(if (detailLines.isEmpty()) margin else textTop + textH, logoRect?.bottom ?: margin)
 
-                // Invoice number, bill-to and dates on the left.
-                val leftWidth = (logoRect?.left?.let { minOf(it, textRight - textW) } ?: (textRight - textW)) - MARGIN - gap
-                var ly = MARGIN + 18f
-                page.canvas.drawText(report.invoiceNumber?.let { "Invoice $it" } ?: "Timesheet", MARGIN, ly, title)
+                // Invoice number (or "Report"), the client and dates on the left.
+                val leftWidth = (logoRect?.left?.let { minOf(it, textRight - textW) } ?: (textRight - textW)) - margin - gap
+                var ly = margin + 18f
+                val heading = if (isReport) "Report" else report.invoiceNumber?.let { "Invoice $it" } ?: "Timesheet"
+                page.canvas.drawText(fit(heading, leftWidth, title), margin, ly, title)
                 ly += 8f
                 report.clientName?.let {
                     ly += 14f
-                    page.canvas.drawText(fit("Bill to: $it", leftWidth, bold), MARGIN, ly, bold)
-                    ly = lines(listOf(h.billTo.address, formatPhone(h.billTo.phone), h.billTo.email), MARGIN, ly, text, leftWidth)
+                    page.canvas.drawText(fit(if (isReport) it else "Bill to: $it", leftWidth, bold), margin, ly, bold)
+                    ly = lines(listOf(h.billTo.address, formatPhone(h.billTo.phone), h.billTo.email), margin, ly, small, leftWidth)
                 }
                 ly += 14f
-                page.canvas.drawText("${Fmt.date(report.from)} – ${Fmt.date(report.to)}", MARGIN, ly, text)
+                page.canvas.drawText("${Fmt.date(report.from)} – ${Fmt.date(report.to)}", margin, ly, small)
                 ly += 12f
                 val created = h.created ?: Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-                page.canvas.drawText("Created ${Fmt.date(created)}", MARGIN, ly, text)
+                page.canvas.drawText("Created ${Fmt.date(created)}", margin, ly, small)
                 y = maxOf(ly, rightBottom) + 10f
             }
-            header()
+            tableHeader()
         }
 
         newPage()
-        report.rows.forEach { r ->
-            val noteLines = if (options.showNotes && r.note.isNotBlank()) wrap(r.note.replace('\n', ' '), tableRight - MARGIN - 12f, noteText, 3) else emptyList()
-            if (y + ROW_H * (1 + noteLines.size) > PAGE_H - MARGIN - ROW_H * 2) newPage()
+        report.rows.forEachIndexed { index, r ->
+            val values = rows[index]
+            // Text columns wrap onto up to three lines instead of being cut.
+            val wrapped = columns.indices.associateWith { i ->
+                val v = values[columns[i]].orEmpty()
+                if (isText(columns[i])) wrap(v, widths[i] - PAD / 2, text, 3) else listOf(v)
+            }
+            val extraLines = (wrapped.values.maxOfOrNull { it.size } ?: 1) - 1
+            val noteLines = if (options.showNotes && r.note.isNotBlank()) wrap(r.note.replace('\n', ' '), usable - 12f, noteText, 3) else emptyList()
+            val rowHeight = ROW_H + LINE_H * (extraLines + noteLines.size)
+            if (y + rowHeight > pageH - margin) newPage()
             y += ROW_H
-            val end = r.end?.let { if (it.date == r.start.date) Fmt.time(it.time) else "${Fmt.time(it.time)} (${it.date.dayOfMonth})" } ?: "running"
-            cell(InvoiceColumn.Date, Fmt.dayShort(r.date))
-            cell(InvoiceColumn.Time, "${Fmt.time(r.start.time)} – $end")
-            cell(InvoiceColumn.Client, r.client)
-            cell(InvoiceColumn.Project, r.project)
-            cell(InvoiceColumn.Task, r.task)
-            cell(InvoiceColumn.Rate, r.hourlyRateCents?.let { formatMoney(it, currency) }.orEmpty())
-            cell(InvoiceColumn.Hours, r.worked.formatHm())
-            cell(InvoiceColumn.Break, if (r.breaks > Duration.ZERO) r.breaks.formatHm() else "")
-            cell(InvoiceColumn.Overtime, if (r.overtime > Duration.ZERO) r.overtime.formatHm() else "")
-            cell(InvoiceColumn.Miles, if (r.mileageTenths > 0) formatMiles(r.mileageTenths) else "")
-            cell(InvoiceColumn.DecimalHours, r.worked.formatDecimalHours())
-            cell(InvoiceColumn.Status, r.billingStatus.label)
-            cell(InvoiceColumn.Amount, r.amountCents?.let { formatMoney(it, currency) }.orEmpty())
+            columns.forEachIndexed { i, c ->
+                // The date only on the first entry of each day (and again at the top of a page).
+                if (c == InvoiceColumn.Date && r.date == lastDate) return@forEachIndexed
+                wrapped[i]!!.forEachIndexed { n, l -> drawCell(i, l, text, y + n * LINE_H) }
+            }
+            lastDate = r.date
+            y += LINE_H * extraLines
             noteLines.forEach { l ->
-                y += 11f
-                page.canvas.drawText(l, MARGIN + 12f, y, noteText)
+                y += LINE_H
+                page.canvas.drawText(l, margin + 12f, y, noteText)
             }
         }
-        y += 6
-        page.canvas.drawLine(MARGIN, y, tableRight, y, line)
-        y += ROW_H
-        cell(0, "Total", bold)
-        cell(InvoiceColumn.Hours, report.total.formatHm(), bold)
-        cell(InvoiceColumn.DecimalHours, report.total.formatDecimalHours(), bold)
-        cell(InvoiceColumn.Overtime, if (report.overtime > Duration.ZERO) report.overtime.formatHm() else "", bold)
-        cell(InvoiceColumn.Miles, if (report.mileageTenths > 0) formatMiles(report.mileageTenths) else "", bold)
-        if (options.showAmounts) report.totalAmountCents?.let { cell(InvoiceColumn.Amount, formatMoney(it, currency), bold) }
-        if (report.overtime > Duration.ZERO && InvoiceColumn.Overtime !in options.shownColumns) {
-            y += ROW_H
-            page.canvas.drawText("Includes overtime ${report.overtime.formatHm()}", MARGIN, y, text)
+        fun room(rows: Int) {
+            if (y + ROW_H * rows > pageH - margin) startPage()
         }
-        if (report.mileageTenths > 0 && InvoiceColumn.Miles !in options.shownColumns) {
-            y += ROW_H
-            page.canvas.drawText("Includes ${formatMiles(report.mileageTenths)} miles (mileage is in the amounts)", MARGIN, y, text)
+        room(2)
+        y += 6
+        page.canvas.drawLine(margin, y, tableRight, y, line)
+        y += ROW_H
+        columns.forEachIndexed { i, c -> totals[c]?.let { drawCell(i, it, bold) } }
+        if (report.overtime > Duration.ZERO && InvoiceColumn.Overtime !in columns) {
+            room(1); y += ROW_H
+            page.canvas.drawText("Includes overtime ${report.overtime.formatHm()}", margin, y, text)
+        }
+        if (report.mileageTenths > 0 && InvoiceColumn.Miles !in columns) {
+            room(1); y += ROW_H
+            page.canvas.drawText("Includes ${formatMiles(report.mileageTenths)} miles (mileage is in the amounts)", margin, y, text)
         }
 
-        // Line items (parts, materials…), tax and the invoice total.
+        // ---- Line items (parts, materials…), tax and the invoice total, in columns sized to the amounts.
         val extras = options.extras
-        if (extras.items.isNotEmpty() || extras.taxCents > 0) {
-            val right = PAGE_W - MARGIN
-            // Same size and spacing as the time entries: Item · Price · Qty · Amount.
+        val showTax = options.showAmounts && extras.taxCents > 0
+        if (extras.items.isNotEmpty() || showTax) {
+            val right = tableRight
+            val timeCents = report.totalAmountCents ?: 0
+            val grand = timeCents + extras.itemsCents + extras.taxCents
+            val money = options.showAmounts
+            fun w(values: List<String>, head: String) = maxOf(bold.measureText(head), values.maxOfOrNull { bold.measureText(it) } ?: 0f) + PAD * 2
+            val amountW = if (money) w(extras.items.map { formatMoney(it.amountCents, currency) } + formatMoney(grand, currency) + formatMoney(timeCents, currency), "Amount") else 0f
+            val qtyW = w(extras.items.map { com.timewatch.shared.model.formatThousandths(it.quantityThousandths) }, "Qty")
+            val priceW = if (money) w(extras.items.map { formatMoney(it.markedUpUnitCents, currency) }, "Price") else 0f
             val amountX = right
-            val qtyX = if (options.showAmounts) right - 70f else right
-            val unitX = right - 110f
+            val qtyX = right - amountW
+            val priceX = qtyX - qtyW
             fun rightText(value: String, x: Float, paint: Paint = text) = page.canvas.drawText(value, x - paint.measureText(value), y, paint)
-            fun room(rows: Int) {
-                if (y + ROW_H * rows > PAGE_H - MARGIN) {
-                    doc.finishPage(page); pageNo++
-                    page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create()); y = MARGIN
-                }
-            }
-            room(4)
-            y += ROW_H * 1.5f
-            page.canvas.drawText("Item", MARGIN, y, bold)
-            if (options.showAmounts) rightText("Price", unitX, bold)
-            rightText("Qty", qtyX, bold)
-            if (options.showAmounts) rightText("Amount", amountX, bold)
-            page.canvas.drawLine(MARGIN, y + 4, right, y + 4, line)
-            y += 4
-            extras.items.forEach { i ->
-                room(2)
-                y += ROW_H
-                page.canvas.drawText(fit(i.description + if (i.taxable) " *" else "", (if (options.showAmounts) unitX - 60f else qtyX - 40f) - MARGIN, text), MARGIN, y, text)
-                rightText(com.timewatch.shared.model.formatThousandths(i.quantityThousandths), qtyX)
-                if (options.showAmounts) {
-                    rightText(formatMoney(i.markedUpUnitCents, currency), unitX)
-                    rightText(formatMoney(i.amountCents, currency), amountX)
-                }
-            }
-            if (options.showAmounts) {
-                y += 6
-                page.canvas.drawLine(unitX - 60f, y, right, y, line)
-                fun total(label: String, cents: Long, paint: Paint = text) { room(1); y += ROW_H; rightText(label, unitX, paint); rightText(formatMoney(cents, currency), amountX, paint) }
-                total("Time", report.totalAmountCents ?: 0)
-                total("Items", extras.itemsCents)
-                if (extras.taxCents > 0) total(extras.taxLabel(), extras.taxCents)
-                total("Total", (report.totalAmountCents ?: 0) + extras.itemsCents + extras.taxCents, bold)
-                if (extras.items.any { it.taxable } && extras.taxCents > 0) {
+            // Taxed lines are marked when the tax isn't on everything.
+            val mark = showTax && !(extras.taxOnTime && extras.items.all { it.taxable })
+            if (extras.items.isNotEmpty()) {
+                room(4)
+                y += ROW_H * 1.5f
+                page.canvas.drawText("Item", margin, y, bold)
+                if (money) rightText("Price", priceX, bold)
+                rightText("Qty", qtyX, bold)
+                if (money) rightText("Amount", amountX, bold)
+                page.canvas.drawLine(margin, y + 4, right, y + 4, line)
+                y += 4
+                extras.items.forEach { i ->
+                    room(2)
                     y += ROW_H
-                    page.canvas.drawText("* taxable", MARGIN, y, text)
+                    val descW = (if (money) priceX - priceW else qtyX - qtyW) - margin
+                    page.canvas.drawText(fit(i.description + if (mark && i.taxable) " *" else "", descW, text), margin, y, text)
+                    rightText(com.timewatch.shared.model.formatThousandths(i.quantityThousandths), qtyX)
+                    if (money) {
+                        rightText(formatMoney(i.markedUpUnitCents, currency), priceX)
+                        rightText(formatMoney(i.amountCents, currency), amountX)
+                    }
+                }
+            }
+            if (money) {
+                room(5)
+                y += 6
+                page.canvas.drawLine(maxOf(margin, priceX - priceW - 60f), y, right, y, line)
+                fun total(label: String, cents: Long, paint: Paint = text) {
+                    room(1); y += ROW_H
+                    rightText(label, qtyX - PAD, paint)
+                    rightText(formatMoney(cents, currency), amountX, paint)
+                }
+                total(if (mark && extras.taxOnTime) "Time *" else "Time", timeCents)
+                if (extras.items.isNotEmpty()) total("Items", extras.itemsCents)
+                if (showTax) total(extras.taxLabel(), extras.taxCents)
+                total("Total", grand, bold)
+                if (mark) {
+                    room(1); y += ROW_H
+                    page.canvas.drawText("* taxed", margin, y, text)
                 }
             }
         }
@@ -391,10 +495,11 @@ private object TimesheetPdf {
 
     /** Splits [value] into at most [maxLines] lines of [width]; the last one ends in "…" if cut. */
     private fun wrap(value: String, width: Float, paint: Paint, maxLines: Int): List<String> {
+        if (value.isEmpty()) return listOf("")
         val out = mutableListOf<String>()
         var rest = value.trim()
         while (rest.isNotEmpty() && out.size < maxLines) {
-            var n = paint.breakText(rest, true, width, null)
+            var n = paint.breakText(rest, true, width, null).coerceAtLeast(1)
             if (n < rest.length) rest.lastIndexOf(' ', n).takeIf { it > 0 }?.let { n = it }
             val last = out.size == maxLines - 1 && n < rest.length
             out += if (last) rest.take((n - 1).coerceAtLeast(0)) + "…" else rest.take(n).trim()

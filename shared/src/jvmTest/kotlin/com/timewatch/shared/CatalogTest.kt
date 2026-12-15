@@ -57,6 +57,34 @@ class CatalogTest {
     }
 
     @Test
+    fun clientRateStaysOffTheRatesList() = runTest {
+        val shared = catalog.addRate(account, "", 5000)
+        val client = catalog.addClient(account, "Acme")
+        catalog.updateClient(account, client, "Acme", shared, clientRate = com.timewatch.shared.data.ClientRateEdit(5000, com.timewatch.shared.model.Overtime(8 * 60, null, 150), useByDefault = true))
+        var cat = catalog.observe(account).first()
+        val own = cat.clientRate(client)!!
+        // Same amount as the shared rate, but a separate rate that only this client offers.
+        assertEquals(listOf(shared), cat.activeRates.map { it.id })
+        assertEquals(listOf(own.id, shared), cat.ratesFor(client).map { it.id })
+        assertEquals(own.id, cat.client(client)!!.defaultRateId)
+        assertEquals(own.id, WorkSelection.NONE.withClient(client, cat).rateId)
+        assertEquals(8 * 60, own.overtime.dailyMinutes)
+        // Adding a shared rate with the same amount doesn't pick up the client's rate.
+        assertEquals(shared, catalog.addRate(account, "", 5000))
+
+        // Not used by default: the picked shared rate is the default again; the client rate stays.
+        catalog.updateClient(account, client, "Acme", shared, clientRate = com.timewatch.shared.data.ClientRateEdit(6000, useByDefault = false))
+        cat = catalog.observe(account).first()
+        assertEquals(shared, cat.client(client)!!.defaultRateId)
+        assertEquals(6000, cat.clientRate(client)!!.hourlyCents)
+        assertEquals(own.id, cat.clientRate(client)!!.id)
+
+        // Removing it.
+        catalog.updateClient(account, client, "Acme", null, clientRate = com.timewatch.shared.data.ClientRateEdit(null))
+        assertNull(catalog.observe(account).first().clientRate(client))
+    }
+
+    @Test
     fun entryKeepsRateSnapshotWhenRateChanges() = runTest {
         val rate = catalog.addRate(account, "Std", 6000)
         val id = entries.addEntry(account, now - 2.hours, now - 30.minutes, "", WorkSelection(rateId = rate))

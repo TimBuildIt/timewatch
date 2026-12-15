@@ -1,3 +1,13 @@
+## 0.11.0
+- Invoice PDFs: columns are sized to what they hold, so totals and amounts are no longer cut off; long client, project and task names wrap
+- Printing draws the invoice for the printer's paper size, so it is centred on the page (Letter in the US)
+- The date shows only on the first entry of each day
+- The dollar-amounts switch now picks Invoice or Report; a report has no "Bill to:"
+- Tax moved next to the invoice switches, with a new "Tax applies to time" switch
+- Clients can have their own rate with overtime, set on the client, kept off the rates list, with a Default switch
+- Optional daily check for updates when the app opens (Settings › About)
+- About: release notes open in place at the bottom of the page
+
 ## 0.10.1
 - Statistics: totals in one card. First row: Total, Hourly, Days worked (with average) and Overtime (hours and dollars). Second row: Paid, Invoiced and Not invoiced.
 - Line items: the Description placeholder is no longer red.

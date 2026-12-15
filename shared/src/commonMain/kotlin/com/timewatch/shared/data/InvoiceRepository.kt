@@ -58,6 +58,8 @@ class InvoiceRepository(
             taxRateId = invoice.taxRateId,
             taxName = taxName,
             taxPercentThousandths = invoice.taxPercentThousandths,
+            taxOnTime = invoice.taxOnTime,
+            timeCents = (invoice.totalCents ?: 0) - invoice.itemsCents - invoice.taxCents,
         )
     }
 
@@ -83,6 +85,8 @@ class InvoiceRepository(
         showNotes: Boolean,
         extras: InvoiceExtras = InvoiceExtras(),
     ): String = withContext(ioContext) {
+        // Tax on time is worked out from this invoice's own time.
+        val extras = extras.copy(timeCents = totalCents ?: 0)
         extras.items.forEach { item ->
             if (item.description.isBlank()) throw TimeTrackingException("Every line item needs a description.")
             if (item.quantityThousandths <= 0) throw TimeTrackingException("\"${item.description}\" needs a quantity above 0.")
@@ -108,7 +112,7 @@ class InvoiceRepository(
                 )
             }
             if (!extras.isEmpty || extras.taxPercentThousandths != null) {
-                db.invoiceQueries.setExtras(extras.itemsCents, extras.taxRateId, extras.taxPercentThousandths, extras.taxCents, now.ms, id)
+                db.invoiceQueries.setExtras(extras.itemsCents, extras.taxRateId, extras.taxPercentThousandths, extras.taxCents, extras.taxOnTime.toLong(), now.ms, id)
             }
             entryIds.chunked(500).forEach { db.timeEntryQueries.updateInvoice(id, now.ms, it) }
             val notPaid = entryIds.chunked(500).flatMap { db.timeEntryQueries.selectByIds(it).executeAsList() }
@@ -172,4 +176,5 @@ internal fun com.timewatch.shared.db.Invoice.toModel() = Invoice(
     taxRateId = tax_rate_id,
     taxPercentThousandths = tax_percent_thousandths,
     taxCents = tax_cents,
+    taxOnTime = tax_on_time != 0L,
 )

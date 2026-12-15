@@ -143,27 +143,6 @@ fun InvoiceItemsCard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             }
             Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                PickerField(
-                    label = "Tax",
-                    options = catalog.activeTaxRates.map { PickerOption(it.id, it.label()) },
-                    selectedLabel = catalog.taxRate(extras.taxRateId)?.label(),
-                    selectedId = extras.taxRateId,
-                    onSelect = { id ->
-                        val rate = catalog.taxRate(id)
-                        onChange(extras.copy(taxRateId = rate?.id, taxName = rate?.name.orEmpty(), taxPercentThousandths = rate?.percentThousandths))
-                    },
-                    noneLabel = "No tax",
-                    onAdd = { text ->
-                        TaxInput.parse(text)?.let { input ->
-                            catalogVm.addTaxRate(input) { id ->
-                                onChange(currentExtras.copy(taxRateId = id, taxName = input.name, taxPercentThousandths = input.percentThousandths))
-                            }
-                        }
-                    },
-                    addLabel = { text -> TaxInput.parse(text)?.let { "Add tax ${it.name} ${formatPercent(it.percentThousandths)}".replace("  ", " ") } },
-                    addHint = "Name and percent, e.g. Sales 6.25",
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 Total("Time", workCents, currency)
                 if (extras.items.isNotEmpty()) Total("Items", extras.itemsCents, currency)
                 if (extras.taxPercentThousandths != null) {
@@ -173,6 +152,33 @@ fun InvoiceItemsCard(
             }
         }
     }
+}
+
+/** The invoice's tax rate; a new one can be typed in. */
+@Composable
+fun TaxPicker(extras: InvoiceExtras, catalog: Catalog, catalogVm: CatalogViewModel, onChange: (InvoiceExtras) -> Unit) {
+    val currentExtras by rememberUpdatedState(extras)
+    PickerField(
+        label = "Tax",
+        options = catalog.activeTaxRates.map { PickerOption(it.id, it.label()) },
+        selectedLabel = catalog.taxRate(extras.taxRateId)?.label(),
+        selectedId = extras.taxRateId,
+        onSelect = { id ->
+            val rate = catalog.taxRate(id)
+            onChange(extras.copy(taxRateId = rate?.id, taxName = rate?.name.orEmpty(), taxPercentThousandths = rate?.percentThousandths))
+        },
+        noneLabel = "No tax",
+        onAdd = { text ->
+            TaxInput.parse(text)?.let { input ->
+                catalogVm.addTaxRate(input) { id ->
+                    onChange(currentExtras.copy(taxRateId = id, taxName = input.name, taxPercentThousandths = input.percentThousandths))
+                }
+            }
+        },
+        addLabel = { text -> TaxInput.parse(text)?.let { "Add tax ${it.name} ${formatPercent(it.percentThousandths)}".replace("  ", " ") } },
+        addHint = "Name and percent, e.g. Sales 6.25",
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 /**

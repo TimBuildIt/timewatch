@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
             TimewatchTheme(settings) {
                 MainScreen(messages = container.messages)
                 com.timewatch.app.ui.WhatsNewOnUpdate()
+                com.timewatch.app.ui.UpdateCheckOnLaunch(settings.checkUpdates)
             }
         }
     }
