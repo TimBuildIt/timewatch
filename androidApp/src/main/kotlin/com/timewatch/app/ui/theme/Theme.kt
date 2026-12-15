@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import com.timewatch.app.AppSettings
 import com.timewatch.app.ColorSource
 import com.timewatch.app.DarkMode
+import kotlinx.datetime.toLocalDateTime
 
 // Saturated colors (no pastels) for buttons and highlighted containers.
 private val Light = lightColorScheme(
@@ -83,10 +84,19 @@ fun isDarkTheme(settings: AppSettings): Boolean = when (settings.darkMode) {
 fun TimewatchTheme(settings: AppSettings, content: @Composable () -> Unit) {
     val dark = isDarkTheme(settings)
     val context = LocalContext.current
-    val scheme = if (settings.colors == ColorSource.Phone && dynamicColorAvailable) {
+    // Checked once per composition of the theme (the app is reopened daily anyway); local date.
+    val holiday = if (settings.holidayThemes && com.timewatch.shared.time.Seasons.isChristmas(
+            kotlinx.datetime.Clock.System.now().toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()).date,
+        )
+    ) Holiday.Christmas else null
+    val scheme = if (holiday == Holiday.Christmas) {
+        if (dark) ChristmasDark else ChristmasLight
+    } else if (settings.colors == ColorSource.Phone && dynamicColorAvailable) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
         if (dark) Dark else Light
     }
-    MaterialTheme(colorScheme = scheme, shapes = SquareShapes, content = content)
+    androidx.compose.runtime.CompositionLocalProvider(LocalHoliday provides holiday) {
+        MaterialTheme(colorScheme = scheme, shapes = SquareShapes, content = content)
+    }
 }

@@ -117,6 +117,8 @@ private fun Modifier.placeIf(shown: Boolean) = layout { measurable, constraints 
 private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(color = colors.surfaceContainer) {
+      Column {
+        if (com.timewatch.app.ui.theme.LocalHoliday.current == com.timewatch.app.ui.theme.Holiday.Christmas) com.timewatch.app.ui.theme.ChristmasLights()
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(68.dp)) {
             Tab.entries.forEach { tab ->
                 val isSelected = tab == selected
@@ -151,5 +153,6 @@ private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
                 }
             }
         }
+      }
     }
 }

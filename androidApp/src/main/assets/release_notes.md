@@ -1,3 +1,7 @@
+## 0.13.1
+- Christmas theme: red, green and gold colors with a string of lights over the bottom bar, from the 4th Sunday before Christmas through Dec 31
+- Turn it off under Settings → Appearance → Holiday themes
+
 ## 0.13.0
 - Invoices: a "Group by" dropdown (day, week, month, client, project or task) splits the PDF into sections, each with its own subtotal
 - Clients tab: long-press to select clients, projects or tasks, then the pencil archives them, combines them into one, or turns them into another type (e.g. a project into a task, a task into a client); entries move with them

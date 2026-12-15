@@ -160,6 +160,12 @@ private fun AppearancePage(settings: AppSettings, store: SettingsStore) {
             enabled = enabled,
         ) { store.update { it.copy(colors = source) } }
     }
+    Section("Holidays")
+    SwitchRow(
+        "Holiday themes",
+        "Christmas colors and lights from the 4th Sunday before Christmas through Dec 31. Overrides the colors above while it's on.",
+        settings.holidayThemes,
+    ) { v -> store.update { it.copy(holidayThemes = v) } }
     Section("Language")
     Text("English")
     Hint("More languages will be added later.")

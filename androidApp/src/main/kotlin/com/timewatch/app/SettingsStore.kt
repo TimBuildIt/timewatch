@@ -42,6 +42,8 @@ data class AppSettings(
     // Appearance
     val colors: ColorSource = ColorSource.App,
     val darkMode: DarkMode = DarkMode.System,
+    /** Seasonal looks (Christmas: from the 4th Sunday before Christmas to Dec 31). */
+    val holidayThemes: Boolean = true,
     // Units
     val currency: String = "$",
     val firstDayOfWeek: DayOfWeek = DayOfWeek.MONDAY,
@@ -110,6 +112,7 @@ class SettingsStore(context: Context) {
         prefs.edit()
             .putString("colors", next.colors.name)
             .putString("darkMode", next.darkMode.name)
+            .putBoolean("holidayThemes", next.holidayThemes)
             .putString("currency", next.currency)
             .putString("firstDayOfWeek", next.firstDayOfWeek.name)
             .putInt("dayStartMinutes", next.dayStart.hour * 60 + next.dayStart.minute)
@@ -140,6 +143,7 @@ class SettingsStore(context: Context) {
         return AppSettings(
             colors = enumOr(prefs.getString("colors", null), ColorSource.App),
             darkMode = enumOr(prefs.getString("darkMode", null), DarkMode.System),
+            holidayThemes = prefs.getBoolean("holidayThemes", true),
             currency = prefs.getString("currency", null) ?: "$",
             firstDayOfWeek = enumOr(prefs.getString("firstDayOfWeek", null), DayOfWeek.MONDAY),
             dayStart = LocalTime(dayStart / 60, dayStart % 60),
