@@ -2,6 +2,8 @@ package com.timewatch.app.ui.stats
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -107,12 +109,21 @@ fun StatsScreen() {
         StatPeriod.Year -> if (yearOffset == 0) null else yearFrom.year.toString()
         else -> null
     }
+    // Swiping a bar chart pages it back in time (0 = ending now; never into the future).
+    var dayPage by rememberSaveable { mutableStateOf(0) }
+    var weekPage by rememberSaveable { mutableStateOf(0) }
+    var yearPage by rememberSaveable { mutableStateOf(0) }
+    val daysEnd = today.plus(dayPage * 7, DateTimeUnit.DAY)
+    val daysStart = daysEnd.minus(6, DateTimeUnit.DAY)
+    val weeksStart = firstWeekStart.plus(weekPage * WEEKS_SHOWN, DateTimeUnit.WEEK)
+    val chartYear = today.year + yearPage
+    val chartsFrom = minOf(daysStart, weeksStart, LocalDate(chartYear, 1, 1))
     // All loads everything; Custom loads from the start of its first week (weekly overtime) too.
-    val range = remember(today, periods, period, customFrom, customTo, weekFrom, monthFrom, yearFrom) {
+    val range = remember(today, periods, period, customFrom, customTo, weekFrom, monthFrom, yearFrom, chartsFrom) {
         when (period) {
             StatPeriod.All -> ALL_TIME
             else -> periods.dates(
-                periods.weekStart(minOf(loadFrom, if (period == StatPeriod.Custom) customFrom else loadFrom, weekFrom, monthFrom, yearFrom)),
+                periods.weekStart(minOf(loadFrom, if (period == StatPeriod.Custom) customFrom else loadFrom, weekFrom, monthFrom, yearFrom, chartsFrom)),
                 maxOf(
                     thisWeekStart.plus(1, DateTimeUnit.WEEK), LocalDate(today.year + 1, 1, 1), customTo.plus(1, DateTimeUnit.DAY),
                     weekFrom.plus(1, DateTimeUnit.WEEK), monthFrom.plus(1, DateTimeUnit.MONTH), yearFrom.plus(1, DateTimeUnit.YEAR),
@@ -122,6 +133,11 @@ fun StatsScreen() {
     }
     val entries by remember(range) { vm.observe(range) }.collectAsStateWithLifecycle(emptyList())
     val sheet = remember(entries, now, catalog, periods) { vm.timesheet(entries, now, catalog) }
+    // Invoice line items (parts, materials) count as income on the invoice's date. Tax is not income.
+    val container = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.timewatch.app.TimewatchApp).container
+    val invoices by remember { container.scopedInvoices() }.collectAsStateWithLifecycle(emptyList())
+    fun items(start: LocalDate, end: LocalDate, include: (com.timewatch.shared.model.Invoice) -> Boolean = { true }): Long =
+        invoices.filter { it.itemsCents != 0L && it.issuedOn >= start && it.issuedOn < end && include(it) }.sumOf { it.itemsCents }
 
     val (from, to) = when (period) {
         StatPeriod.Week -> weekFrom to weekFrom.plus(1, DateTimeUnit.WEEK)
@@ -135,10 +151,16 @@ fun StatsScreen() {
     val totals = sheet.totals(from, to)
     val inPeriod = sheet.entries(from, to)
     val mileageCents: Long = inPeriod.filter { periods.dateOf(it.start).let { d -> d >= from && d < to } }.sumOf { it.mileageCents ?: 0L }
-    val amount = totals.amountCents ?: 0
+    val itemsCents = items(from, to)
+    val amount = (totals.amountCents ?: 0) + itemsCents
     val hours = totals.worked.toDouble(DurationUnit.HOURS)
-    val effective = if (hours > 0) ((amount - mileageCents) / hours).toLong() else null
+    // Per hour of work only: mileage and line items are left out.
+    val effective = if (hours > 0) (((totals.amountCents ?: 0) - mileageCents) / hours).toLong() else null
     val paid = sheet.totals(from, to) { it.billingStatus == com.timewatch.shared.model.BillingStatus.Paid }
+    // Invoiced = on an invoice, paid or not; line items are always on an invoice.
+    val billed = sheet.totals(from, to) { it.billingStatus != com.timewatch.shared.model.BillingStatus.Unbilled }
+    val awaiting = sheet.totals(from, to) { it.billingStatus == com.timewatch.shared.model.BillingStatus.Invoiced }
+    val notBilled = sheet.totals(from, to) { it.billingStatus == com.timewatch.shared.model.BillingStatus.Unbilled }
     val unpaid = sheet.totals(from, to) { it.billingStatus != com.timewatch.shared.model.BillingStatus.Paid }
     val workedDays = (generateSequence(from) { it.plus(1, DateTimeUnit.DAY) }.takeWhile { it < to && it <= today })
         .count { sheet.worked(it, it.plus(1, DateTimeUnit.DAY)) > Duration.ZERO }
@@ -150,10 +172,10 @@ fun StatsScreen() {
     }
 
     // Per client, largest share of hours first.
-    val byClient = remember(sheet, from, to, catalog) {
-        inPeriod.map { it.work.clientId }.distinct().map { id ->
+    val byClient = remember(sheet, from, to, catalog, invoices) {
+        (inPeriod.map { it.work.clientId } + invoices.filter { it.itemsCents != 0L && it.issuedOn >= from && it.issuedOn < to }.map { it.clientId }).distinct().map { id ->
             val t = sheet.totals(from, to) { it.work.clientId == id }
-            ClientShare(catalog.client(id)?.name ?: "No client", id, t.worked, t.amountCents ?: 0)
+            ClientShare(catalog.client(id)?.name ?: "No client", id, t.worked, (t.amountCents ?: 0) + items(from, to) { it.clientId == id })
         }.sortedByDescending { it.worked }.mapIndexed { i, s ->
             s.copy(color = if (s.id == null) NoClientColor else ClientColors[i % ClientColors.size])
         }
@@ -162,8 +184,9 @@ fun StatsScreen() {
     // Bars: paid at the bottom (overtime part blue), then invoiced, then not invoiced.
     fun bar(label: String, start: LocalDate, end: LocalDate): Bar {
         val t = sheet.totals(start, end)
+        val cents = (t.amountCents ?: 0) + items(start, end)
         return Bar(
-            label, t.worked, amountLabel = t.amountCents?.takeIf { it > 0 }?.let { shortMoney(it, currency) },
+            label, t.worked, amountLabel = cents.takeIf { it > 0 }?.let { shortMoney(it, currency) },
             parts =
             listOf(
                 StatusColors.Paid to t.paid - t.paidOvertime,
@@ -174,15 +197,15 @@ fun StatsScreen() {
         )
     }
     val last7 = (6 downTo 0).map { back ->
-        val d = today.minus(back, DateTimeUnit.DAY)
+        val d = daysEnd.minus(back, DateTimeUnit.DAY)
         bar(Fmt.weekday(d), d, d.plus(1, DateTimeUnit.DAY))
     }
     val weeks = (0 until WEEKS_SHOWN).map { i ->
-        val start = firstWeekStart.plus(i, DateTimeUnit.WEEK)
+        val start = weeksStart.plus(i, DateTimeUnit.WEEK)
         bar(Fmt.monthDay(start), start, start.plus(1, DateTimeUnit.WEEK))
     }
     val months = (1..12).map { m ->
-        val first = LocalDate(today.year, m, 1)
+        val first = LocalDate(chartYear, m, 1)
         bar(Fmt.monthShort(first).take(3), first, first.plus(1, DateTimeUnit.MONTH))
     }
 
@@ -207,7 +230,7 @@ fun StatsScreen() {
                     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                         Num(t.worked.formatHm(), Modifier.width(80.dp))
-                        Num(formatMoney(t.amountCents ?: 0, currency), Modifier.width(110.dp))
+                        Num(formatMoney((t.amountCents ?: 0) + items(r.first, r.second), currency), Modifier.width(110.dp))
                     }
                 }
             }
@@ -247,16 +270,28 @@ fun StatsScreen() {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row {
-                    Cell("Total", "${totals.worked.formatHm()}\n${formatMoney(amount, currency)}", Modifier.weight(1f))
+                    Cell(
+                        "Total",
+                        "${totals.worked.formatHm()}\n${formatMoney(amount, currency)}" + if (itemsCents != 0L) "\nincl. ${formatMoney(itemsCents, currency)} items" else "",
+                        Modifier.weight(1f),
+                    )
                     Cell("Effective hourly", effective?.let { formatMoney(it, currency) + "/h" } ?: "—", Modifier.weight(1f))
                     Cell("Days worked", workedDays.toString() + if (workedDays > 0) "\n${(totals.worked / workedDays).formatHm()} avg" else "", Modifier.weight(1f))
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                 Row {
-                    Cell("Paid", "${paid.worked.formatHm()}\n${formatMoney(paid.amountCents ?: 0, currency)}", Modifier.weight(1f), StatusColors.Paid)
-                    Cell("Unpaid", "${unpaid.worked.formatHm()}\n${formatMoney(unpaid.amountCents ?: 0, currency)}", Modifier.weight(1f), StatusColors.Unbilled)
+                    Cell("Paid", "${paid.worked.formatHm()}\n${formatMoney((paid.amountCents ?: 0) + items(from, to) { it.paid }, currency)}", Modifier.weight(1f), StatusColors.Paid)
+                    Cell("Unpaid", "${unpaid.worked.formatHm()}\n${formatMoney((unpaid.amountCents ?: 0) + items(from, to) { !it.paid }, currency)}", Modifier.weight(1f), StatusColors.Unbilled)
                     Cell("Paid overtime", paid.paidOvertime.formatHm(), Modifier.weight(1f), StatusColors.PaidOvertime)
                 }
+            }
+        }
+
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Cell("Invoiced", "${billed.worked.formatHm()}\n${formatMoney((billed.amountCents ?: 0) + itemsCents, currency)}", Modifier.weight(1f), StatusColors.Invoiced)
+                Cell("Awaiting payment", "${awaiting.worked.formatHm()}\n${formatMoney((awaiting.amountCents ?: 0) + items(from, to) { !it.paid }, currency)}", Modifier.weight(1f), StatusColors.Invoiced)
+                Cell("Not invoiced", "${notBilled.worked.formatHm()}\n${formatMoney(notBilled.amountCents ?: 0, currency)}", Modifier.weight(1f), StatusColors.Unbilled)
             }
         }
 
@@ -281,9 +316,19 @@ fun StatsScreen() {
         }
 
         StatusLegend()
-        ChartCard("Last 7 days", last7)
-        ChartCard("Last $WEEKS_SHOWN weeks", weeks)
-        ChartCard("${today.year} by month", months)
+        ChartCard(
+            if (dayPage == 0) "Last 7 days" else "${Fmt.monthDay(daysStart)} – ${Fmt.monthDay(daysEnd)}",
+            last7, atPresent = dayPage == 0, onPrevious = { dayPage-- }, onNext = { if (dayPage < 0) dayPage++ }, onReset = { dayPage = 0 },
+        )
+        ChartCard(
+            if (weekPage == 0) "Last $WEEKS_SHOWN weeks"
+            else "$WEEKS_SHOWN weeks from ${Fmt.monthDay(weeksStart)}" + if (weeksStart.year != today.year) ", ${weeksStart.year}" else "",
+            weeks, atPresent = weekPage == 0, onPrevious = { weekPage-- }, onNext = { if (weekPage < 0) weekPage++ }, onReset = { weekPage = 0 },
+        )
+        ChartCard(
+            "$chartYear by month",
+            months, atPresent = yearPage == 0, onPrevious = { yearPage-- }, onNext = { if (yearPage < 0) yearPage++ }, onReset = { yearPage = 0 },
+        )
     }
     if (pickRange) {
         com.timewatch.app.ui.components.DateRangeDialog(
@@ -358,10 +403,31 @@ private fun shortMoney(cents: Long, currency: String): String {
 }
 
 @Composable
-private fun ChartCard(title: String, bars: List<Bar>) {
-    Card(Modifier.fillMaxWidth()) {
+private fun ChartCard(
+    title: String,
+    bars: List<Bar>,
+    atPresent: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onReset: () -> Unit,
+) {
+    // Swipe right for earlier, left for later (up to now); "Now" jumps back to the present.
+    Card(Modifier.fillMaxWidth().swipePages(onPrevious = onPrevious, onNext = onNext)) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 6.dp))
+            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                if (atPresent) {
+                    Text("‹ swipe for earlier", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text(
+                        "Now ›",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable(onClick = onReset).padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+            }
             BarChart(bars, chartHeight = 120)
         }
     }

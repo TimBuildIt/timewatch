@@ -89,8 +89,8 @@ private data class ItemDraft(
         val q = q ?: return null
         val p = p ?: return null
         val m = m ?: return null
-        if (description.isBlank()) return null
-        return InvoiceItem(description.trim(), q, p, m, taxable)
+        // An item without a description still counts (and is marked red), so nothing typed is left out of the total.
+        return InvoiceItem(description.trim().ifBlank { "Item" }, q, p, m, taxable)
     }
 }
 
@@ -117,7 +117,7 @@ fun InvoiceItemsCard(
     fun update(i: Int, d: ItemDraft) { drafts[i] = d; publish() }
 
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Line items", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 OutlinedButton(onClick = { drafts += ItemDraft(newKey()) }, shape = MaterialTheme.shapes.small) {
@@ -182,10 +182,10 @@ fun InvoiceItemsCard(
 @Composable
 private fun ItemEditor(d: ItemDraft, currency: String, onChange: (ItemDraft) -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val small = MaterialTheme.typography.bodyMedium
+    // Same sizes as a time entry: title on the first line, body text on the second.
+    val small = MaterialTheme.typography.bodyLarge
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        Box(Modifier.width(5.dp).fillMaxHeight().background(MaterialTheme.colorScheme.tertiary))
-        Column(Modifier.weight(1f).padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
+        Column(Modifier.weight(1f).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Inline(
                     d.description, "Description", d.description.isBlank() && d.price.isNotBlank(), MaterialTheme.typography.titleMedium,
@@ -203,9 +203,9 @@ private fun ItemEditor(d: ItemDraft, currency: String, onChange: (ItemDraft) -> 
                 Inline(d.price, "price", d.price.isNotBlank() && d.p == null, small) { onChange(d.copy(price = it)) }
                 Text("  ×  ", style = small, color = muted)
                 Inline(d.qty, "qty", d.q == null, small) { onChange(d.copy(qty = it)) }
-                Text("     +", style = small, color = muted)
+                Text("   +", style = small, color = muted)
                 Inline(d.markup, "0", d.m == null, small) { onChange(d.copy(markup = it)) }
-                Text("% markup", style = small, color = muted)
+                Text("%", style = small, color = muted)
                 Spacer(Modifier.weight(1f))
                 Text(
                     if (d.taxable) "Taxed" else "No tax",
@@ -238,15 +238,15 @@ private fun Inline(
     BasicTextField(
         value, onChange,
         singleLine = true,
-        textStyle = style.copy(color = if (error) colors.error else colors.onSurface),
+        textStyle = style.copy(color = if (error) colors.error else colors.onSurface, textAlign = if (fill) TextAlign.Start else TextAlign.End),
         keyboardOptions = KeyboardOptions(
             keyboardType = keyboardType,
             capitalization = if (keyboardType == KeyboardType.Text) KeyboardCapitalization.Sentences else KeyboardCapitalization.None,
         ),
         cursorBrush = SolidColor(colors.primary),
-        modifier = (if (fill) modifier else modifier.width(IntrinsicSize.Min).widthIn(min = 24.dp)).padding(vertical = 6.dp),
+        modifier = (if (fill) modifier else modifier.width(IntrinsicSize.Min).widthIn(min = 24.dp)).padding(vertical = 3.dp),
         decorationBox = { inner ->
-            Box {
+            Box(contentAlignment = if (fill) Alignment.CenterStart else Alignment.CenterEnd) {
                 if (value.isEmpty()) Text(placeholder, style = style, color = if (error) colors.error else colors.onSurfaceVariant.copy(alpha = 0.6f))
                 inner()
             }

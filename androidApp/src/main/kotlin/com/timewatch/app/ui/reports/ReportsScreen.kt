@@ -256,7 +256,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                 )
             }
         }
-        item { SummaryCard(report, from, to, settings.currency) }
+        item { SummaryCard(report, from, to, settings.currency, extras) }
         item { InvoiceItemsCard(extras, report.totalAmountCents ?: 0, catalog, catalogVm, settings.currency) { extras = it } }
         item {
             Column {
@@ -382,7 +382,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
 }
 
 @Composable
-private fun SummaryCard(report: TimeReport, from: LocalDate, to: LocalDate, currency: String) {
+private fun SummaryCard(report: TimeReport, from: LocalDate, to: LocalDate, currency: String, extras: com.timewatch.shared.model.InvoiceExtras) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${Fmt.date(from)} – ${Fmt.date(to)}", style = MaterialTheme.typography.titleMedium)
@@ -391,8 +391,24 @@ private fun SummaryCard(report: TimeReport, from: LocalDate, to: LocalDate, curr
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.SemiBold,
             )
-            report.totalAmountCents?.let {
-                Text(formatMoney(it, currency), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+            // The invoice total: time plus line items and tax, with the parts underneath when there are items.
+            if (report.totalAmountCents != null || !extras.isEmpty) {
+                val time = report.totalAmountCents ?: 0
+                Text(
+                    formatMoney(time + extras.itemsCents + extras.taxCents, currency),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                if (!extras.isEmpty) {
+                    Text(
+                        buildString {
+                            append("Time ${formatMoney(time, currency)} · Items ${formatMoney(extras.itemsCents, currency)}")
+                            if (extras.taxCents != 0L) append(" · Tax ${formatMoney(extras.taxCents, currency)}")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (report.overtime > Duration.ZERO) {
                 Text("Includes ${report.overtime.formatHm()} overtime", color = MaterialTheme.colorScheme.tertiary)

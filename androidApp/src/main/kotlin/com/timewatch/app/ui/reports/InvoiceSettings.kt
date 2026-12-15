@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -126,7 +127,7 @@ fun InvoiceSettingsDialog(settings: AppSettings, store: SettingsStore, onClose: 
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close") }
                     Text("Invoice settings", style = MaterialTheme.typography.titleLarge)
                 }
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
                     InvoiceSettingsContent(settings, store)
                 }
             }
@@ -246,6 +247,8 @@ fun InvoiceSettingsContent(settings: AppSettings, store: SettingsStore) {
             Text("Ask before creating an invoice", modifier = Modifier.weight(1f))
             Switch(checked = settings.confirmInvoice, onCheckedChange = { v -> store.update { it.copy(confirmInvoice = v) } })
         }
+        // Room under the last setting so it isn't flush with the bottom of the screen.
+        Spacer(Modifier.height(48.dp))
     }
 }
 

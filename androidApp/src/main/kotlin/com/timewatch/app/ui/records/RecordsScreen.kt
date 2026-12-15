@@ -346,7 +346,6 @@ fun RecordsScreen() {
                         onClick = { if (showAll) showAll = false else { select(null, null); showAll = true } },
                         label = { Text("All") },
                     )
-                    Spacer(Modifier.weight(1f))
                     FilterMenuChip(
                         "Sort",
                         SortOrder.entries.map { PickerOption(it.name, it.label) },

@@ -1,3 +1,12 @@
+## 0.10.0
+- Invoice line items: tighter rows, bigger text, a total for each item, "%" instead of "markup", and no color bar.
+- Line items always count in the invoice total, also without a description; the summary at the top of New invoice includes them.
+- Statistics counts invoice line items (on the invoice date) in dollars, paid/unpaid, client shares and the bars.
+- Statistics: new Invoiced, Awaiting payment and Not invoiced row above the circle graphs.
+- Statistics: swipe a bar chart right to see earlier weeks, months or years; "Now" jumps back.
+- Records: Sort sits next to All.
+- Invoice settings: room below the last setting.
+
 ## 0.9.0
 - Hours show as 7h 05m everywhere (and on invoices), so they can't be mistaken for decimal hours. CSV exports keep 7:05 for spreadsheets.
 - Invoice line items look like time entries: no boxes, type straight into the text. Tap Taxed / No tax to switch.
