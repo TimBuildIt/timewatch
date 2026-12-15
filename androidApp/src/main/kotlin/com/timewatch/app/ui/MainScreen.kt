@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,6 +61,10 @@ enum class Tab(val label: String, val icon: ImageVector) {
 @Composable
 fun MainScreen(messages: Flow<String>) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    // Stop & edit from the notification opens the entry on Home.
+    val container = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.timewatch.app.TimewatchApp).container
+    val editRequest by container.editRequests.collectAsState()
+    LaunchedEffect(editRequest) { if (editRequest != null) tab = Tab.Home }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(messages) {
         messages.collect { snackbar.showSnackbar(it) }

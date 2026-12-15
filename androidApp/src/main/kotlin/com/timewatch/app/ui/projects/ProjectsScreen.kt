@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.timewatch.shared.model.formatMills
 import com.timewatch.shared.money.MileageInput
 import com.timewatch.shared.model.TaxInput
+import com.timewatch.shared.model.ContactInfo
 import com.timewatch.shared.model.formatPercent
 import com.timewatch.shared.model.parsePercentToThousandths
 import com.timewatch.app.ui.components.ConfirmDeleteDialog
@@ -468,9 +469,13 @@ private fun ClientDialog(id: String, catalog: Catalog, currency: String, vm: Cat
     val client = catalog.client(id) ?: return onClose()
     var name by remember { mutableStateOf(client.name) }
     var rateId by remember { mutableStateOf(client.defaultRateId) }
+    var address by remember { mutableStateOf(client.contact.address) }
+    var phone by remember { mutableStateOf(client.contact.phone) }
+    var email by remember { mutableStateOf(client.contact.email) }
+    var notes by remember { mutableStateOf(client.contact.notes) }
     EditDialog(
         title = "Edit client",
-        onSave = { vm.updateClient(id, name, rateId, onClose) },
+        onSave = { vm.updateClient(id, name, rateId, ContactInfo(address, phone, email, notes), onClose) },
         onDelete = { vm.deleteClient(id) },
         deleteWarning = "\"${client.name}\", its projects and their tasks will be removed from the lists. Existing time entries keep them.",
         onClose = onClose,
@@ -482,6 +487,17 @@ private fun ClientDialog(id: String, catalog: Catalog, currency: String, vm: Cat
             selectedLabel = catalog.rate(rateId)?.label(currency),
             onSelect = { rateId = it },
         )
+        OutlinedTextField(address, { address = it }, label = { Text("Address") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            phone, { phone = it }, label = { Text("Phone") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            email, { email = it }, label = { Text("Email") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        Text("Address, phone and email appear on this client's invoices. Notes are only for you.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

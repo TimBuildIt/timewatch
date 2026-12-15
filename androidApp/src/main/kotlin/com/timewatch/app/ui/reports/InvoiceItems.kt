@@ -1,10 +1,11 @@
 package com.timewatch.app.ui.reports
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -12,7 +13,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -20,38 +22,70 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.timewatch.app.ui.CatalogViewModel
-import com.timewatch.app.ui.components.DialogButtonRow
 import com.timewatch.app.ui.components.PickerField
 import com.timewatch.app.ui.components.PickerOption
+import com.timewatch.app.ui.theme.StatusColors
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.InvoiceExtras
 import com.timewatch.shared.model.InvoiceItem
 import com.timewatch.shared.model.TaxInput
 import com.timewatch.shared.model.formatPercent
-import com.timewatch.shared.model.formatThousandths
-import com.timewatch.shared.model.itemAmount
 import com.timewatch.shared.model.parsePercentToThousandths
 import com.timewatch.shared.model.parseThousandths
 import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.money.parseMoneyToCents
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+/** A line item as typed, so half-typed numbers ("2.") survive until they are valid. */
+private data class ItemDraft(
+    val key: String,
+    val description: String = "",
+    val qty: String = "1",
+    val price: String = "",
+    val markup: String = "",
+    val taxable: Boolean = true,
+) {
+    val q get() = parseThousandths(qty)?.takeIf { it > 0 }
+    val p get() = parseMoneyToCents(price)
+    val m get() = if (markup.isBlank()) 0L else parsePercentToThousandths(markup)
+
+    /** Null while something is missing or invalid. */
+    fun toItem(): InvoiceItem? {
+        val q = q ?: return null
+        val p = p ?: return null
+        val m = m ?: return null
+        if (description.isBlank()) return null
+        return InvoiceItem(description.trim(), q, p, m, taxable)
+    }
+}
+
+@OptIn(ExperimentalUuidApi::class)
+private fun newKey() = Uuid.random().toString()
 
 /**
- * Line items (parts, materials…) and the tax rate of a new invoice, with the totals they add up to.
- * [workCents] is the time worked; tax is charged on the items ticked taxable.
+ * Line items (parts, materials…) edited in place, and the tax rate, with the totals they add up to.
+ * Swipe an item right to copy it, left to delete it. [workCents] is the time worked; tax is charged
+ * on the items ticked taxable. Only complete items go into [onChange].
  */
 @Composable
 fun InvoiceItemsCard(
@@ -62,87 +96,144 @@ fun InvoiceItemsCard(
     currency: String,
     onChange: (InvoiceExtras) -> Unit,
 ) {
-    // Index of the item being edited; -1 adds a new one.
-    var editing by remember { mutableStateOf<Int?>(null) }
+    val drafts = remember { mutableStateListOf<ItemDraft>() }
+    val currentExtras by rememberUpdatedState(extras)
+    fun publish() = onChange(currentExtras.copy(items = drafts.mapNotNull { it.toItem() }))
+    fun update(i: Int, d: ItemDraft) { drafts[i] = d; publish() }
+
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Line items", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = { editing = -1 }, shape = MaterialTheme.shapes.small) {
+                OutlinedButton(onClick = { drafts += ItemDraft(newKey()) }, shape = MaterialTheme.shapes.small) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
                     Text("Add item")
                 }
             }
-            if (extras.items.isEmpty()) {
-                Text(
-                    "Parts, materials or anything else to bill besides the time.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            extras.items.forEachIndexed { i, item ->
-                Row(Modifier.fillMaxWidth().clickable { editing = i }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(item.description, style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            buildString {
-                                append("${formatThousandths(item.quantityThousandths)} × ${formatMoney(item.unitCents, currency)}")
-                                if (item.markupThousandths > 0) append(" + ${formatPercent(item.markupThousandths)} markup")
-                                if (item.taxable) append(" · taxable")
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Text(formatMoney(item.amountCents, currency), fontWeight = FontWeight.SemiBold)
+            Text(
+                if (drafts.isEmpty()) "Parts, materials or anything else to bill besides the time."
+                else "Swipe an item right to copy it, left to delete it.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+            drafts.toList().forEachIndexed { i, d ->
+                key(d.key) {
+                    SwipeItem(
+                        onCopy = { drafts.add(i + 1, d.copy(key = newKey())); publish() },
+                        onDelete = { drafts.removeAll { it.key == d.key }; publish() },
+                    ) { ItemEditor(d, currency) { update(drafts.indexOfFirst { it.key == d.key }, it) } }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             }
-            PickerField(
-                label = "Tax",
-                options = catalog.activeTaxRates.map { PickerOption(it.id, it.label()) },
-                selectedLabel = catalog.taxRate(extras.taxRateId)?.label(),
-                selectedId = extras.taxRateId,
-                onSelect = { id ->
-                    val rate = catalog.taxRate(id)
-                    onChange(extras.copy(taxRateId = rate?.id, taxName = rate?.name.orEmpty(), taxPercentThousandths = rate?.percentThousandths))
-                },
-                noneLabel = "No tax",
-                onAdd = { text ->
-                    TaxInput.parse(text)?.let { input ->
-                        catalogVm.addTaxRate(input) { id ->
-                            onChange(extras.copy(taxRateId = id, taxName = input.name, taxPercentThousandths = input.percentThousandths))
+            Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PickerField(
+                    label = "Tax",
+                    options = catalog.activeTaxRates.map { PickerOption(it.id, it.label()) },
+                    selectedLabel = catalog.taxRate(extras.taxRateId)?.label(),
+                    selectedId = extras.taxRateId,
+                    onSelect = { id ->
+                        val rate = catalog.taxRate(id)
+                        onChange(extras.copy(taxRateId = rate?.id, taxName = rate?.name.orEmpty(), taxPercentThousandths = rate?.percentThousandths))
+                    },
+                    noneLabel = "No tax",
+                    onAdd = { text ->
+                        TaxInput.parse(text)?.let { input ->
+                            catalogVm.addTaxRate(input) { id ->
+                                onChange(currentExtras.copy(taxRateId = id, taxName = input.name, taxPercentThousandths = input.percentThousandths))
+                            }
                         }
-                    }
-                },
-                addLabel = { text -> TaxInput.parse(text)?.let { "Add tax ${it.name} ${formatPercent(it.percentThousandths)}".replace("  ", " ") } },
-                addHint = "Type a name and percent, e.g. Sales 6.25",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Total("Time", workCents, currency)
-            if (extras.items.isNotEmpty()) Total("Items", extras.itemsCents, currency)
-            if (extras.taxPercentThousandths != null) {
-                Total("${extras.taxLabel()} on ${formatMoney(extras.taxableCents, currency)}", extras.taxCents, currency)
+                    },
+                    addLabel = { text -> TaxInput.parse(text)?.let { "Add tax ${it.name} ${formatPercent(it.percentThousandths)}".replace("  ", " ") } },
+                    addHint = "Name and percent, e.g. Sales 6.25",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Total("Time", workCents, currency)
+                if (extras.items.isNotEmpty()) Total("Items", extras.itemsCents, currency)
+                if (extras.taxPercentThousandths != null) {
+                    Total("${extras.taxLabel()} on ${formatMoney(extras.taxableCents, currency)}", extras.taxCents, currency)
+                }
+                Total("Invoice total", workCents + extras.itemsCents + extras.taxCents, currency, bold = true)
             }
-            Total("Invoice total", workCents + extras.itemsCents + extras.taxCents, currency, bold = true)
         }
     }
+}
 
-    editing?.let { index ->
-        ItemDialog(
-            item = extras.items.getOrNull(index),
-            currency = currency,
-            onSave = { item ->
-                val list = extras.items.toMutableList()
-                if (index in list.indices) list[index] = item else list += item
-                onChange(extras.copy(items = list))
-                editing = null
-            },
-            onDelete = if (index >= 0) ({ onChange(extras.copy(items = extras.items.filterIndexed { i, _ -> i != index })); editing = null }) else null,
-            onDismiss = { editing = null },
+/** One item's fields: description, then quantity, unit price, markup, taxable and the amount. */
+@Composable
+private fun ItemEditor(d: ItemDraft, currency: String, onChange: (ItemDraft) -> Unit) {
+    Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedTextField(
+            d.description, { onChange(d.copy(description = it)) },
+            placeholder = { Text("Description") }, singleLine = true, isError = d.description.isBlank() && (d.price.isNotBlank()),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Num(d.qty, "Qty", d.q == null, Modifier.weight(0.8f)) { onChange(d.copy(qty = it)) }
+            Num(d.price, "Price", d.price.isNotBlank() && d.p == null, Modifier.weight(1.1f)) { onChange(d.copy(price = it)) }
+            Num(d.markup, "Markup %", d.m == null, Modifier.weight(1f)) { onChange(d.copy(markup = it)) }
+            Row(
+                Modifier.toggleable(d.taxable, role = Role.Checkbox, onValueChange = { onChange(d.copy(taxable = it)) }),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = d.taxable, onCheckedChange = null)
+                Text("Tax", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+            }
+        }
+        Text(
+            d.toItem()?.let { formatMoney(it.amountCents, currency) } ?: "—",
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.align(Alignment.End),
         )
     }
+}
+
+@Composable
+private fun Num(value: String, label: String, error: Boolean, modifier: Modifier, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value, onChange,
+        label = { Text(label, maxLines = 1) },
+        singleLine = true,
+        isError = error,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = modifier,
+    )
+}
+
+/** Swipe right to copy, left to delete; the row springs back. */
+@Composable
+private fun SwipeItem(onCopy: () -> Unit, onDelete: () -> Unit, content: @Composable () -> Unit) {
+    val copy by rememberUpdatedState(onCopy)
+    val delete by rememberUpdatedState(onDelete)
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            when (value) {
+                SwipeToDismissBoxValue.StartToEnd -> copy()
+                SwipeToDismissBoxValue.EndToStart -> delete()
+                SwipeToDismissBoxValue.Settled -> Unit
+            }
+            false
+        },
+        positionalThreshold = { it * 0.35f },
+    )
+    SwipeToDismissBox(
+        state = state,
+        backgroundContent = {
+            val toRight = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+            if (state.dismissDirection != SwipeToDismissBoxValue.Settled) {
+                Row(
+                    Modifier.fillMaxSize().background(if (toRight) StatusColors.PaidOvertime else MaterialTheme.colorScheme.error).padding(horizontal = 20.dp),
+                    horizontalArrangement = if (toRight) Arrangement.Start else Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(if (toRight) Icons.Filled.ContentCopy else Icons.Filled.Delete, contentDescription = null, tint = Color.Black)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (toRight) "Copy" else "Delete", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+    ) { Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest) { content() } }
 }
 
 @Composable
@@ -151,59 +242,4 @@ private fun Total(label: String, cents: Long, currency: String, bold: Boolean = 
         Text(label, modifier = Modifier.weight(1f), fontWeight = if (bold) FontWeight.Bold else null, color = if (bold) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
         Text(formatMoney(cents, currency), fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold)
     }
-}
-
-@Composable
-private fun ItemDialog(item: InvoiceItem?, currency: String, onSave: (InvoiceItem) -> Unit, onDelete: (() -> Unit)?, onDismiss: () -> Unit) {
-    var description by remember { mutableStateOf(item?.description.orEmpty()) }
-    var qty by remember { mutableStateOf(item?.let { formatThousandths(it.quantityThousandths) } ?: "1") }
-    var price by remember { mutableStateOf(item?.let { formatMoney(it.unitCents, "").replace(",", "") }.orEmpty()) }
-    var markup by remember { mutableStateOf(item?.markupThousandths?.takeIf { it > 0 }?.let(::formatThousandths).orEmpty()) }
-    var taxable by remember { mutableStateOf(item?.taxable ?: true) }
-    val q = parseThousandths(qty)?.takeIf { it > 0 }
-    val p = parseMoneyToCents(price)
-    val m = if (markup.isBlank()) 0L else parsePercentToThousandths(markup)
-    val valid = description.isNotBlank() && q != null && p != null && m != null
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (item == null) "Add line item" else "Edit line item") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(description, { description = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        qty, { qty = it }, label = { Text("Qty") }, singleLine = true, isError = q == null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(0.8f),
-                    )
-                    OutlinedTextField(
-                        price, { price = it }, label = { Text("Unit price") }, singleLine = true, isError = price.isNotBlank() && p == null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1.2f),
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        markup, { markup = it }, label = { Text("Markup") }, suffix = { Text("%") }, singleLine = true, isError = m == null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
-                    )
-                    Row(
-                        Modifier.weight(1f).toggleable(taxable, role = Role.Checkbox, onValueChange = { taxable = it }),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked = taxable, onCheckedChange = null)
-                        Text("Taxable", modifier = Modifier.padding(start = 8.dp))
-                    }
-                }
-                if (q != null && p != null && m != null) {
-                    Text("Amount ${formatMoney(itemAmount(q, p, m), currency)}", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        },
-        confirmButton = {
-            DialogButtonRow(onDelete = onDelete) {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-                TextButton(enabled = valid, onClick = { onSave(InvoiceItem(description.trim(), q!!, p!!, m!!, taxable)) }) { Text("Save") }
-            }
-        },
-    )
 }

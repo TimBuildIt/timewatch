@@ -39,6 +39,9 @@ class AppContainer(context: Context) {
     val timetrackerImporter = TimetrackerImporter(database)
     val backup = DatabaseBackup(context, this)
 
+    /** Id of an entry the app should open in the editor (set by the notification's Stop & edit). */
+    val editRequests = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
     /** The account all entries are recorded under until multiple company servers are supported. */
     val accountId: String by lazy { accounts.ensureDefaultAccount().id }
 

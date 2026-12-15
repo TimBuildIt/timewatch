@@ -163,3 +163,15 @@ Other changes in 0.6.0, with no schema change:
 - **Entry times:** entries may be in the future (planned work); only a running timer can't start in the future. Overlapping entries can be saved after a warning. The repository still refuses overlaps unless the caller passes `allowOverlap`.
 - **Billing status:** it is no longer set from the entry editor; it comes from invoices. The Records selection menu, swipe actions and the "modify all / not invoiced only" prompt still allow bulk changes.
 - **Running-timer notification:** `TimerNotifier` watches the running entry (`observeRunning`) and only reposts the notification when the entry changes. The system's chronometer counts the time worked, so the app isn't woken every second.
+
+## 18. Schema v7: client contact details and invoice settings (app 0.7.0)
+
+Migration `6.sqm` adds `address`, `phone`, `email` and `notes` to `client` (all default to empty text, so nothing existing changes). The shared model holds them as `ContactInfo`. Address, phone and email print under "Bill to" on invoices.
+
+Invoice settings live in app settings, not the database, because they belong to this install rather than to a company's synced data:
+
+- **Columns:** `InvoiceColumn` (shared `report` package) lists every column the PDF can print. Settings store the order and visibility as one string such as `Date,Time,-Client,…` ("-" means hidden), so new columns can be added later without losing the user's order. `ExportOptions.shownColumns` drops money columns when amounts are hidden. Notes print on a line under each entry instead of in a column.
+- **Business details and logo:** name, address, phone and email are settings. The logo is copied into app storage (`files/invoice_logo.png`), shrunk to 400 px, so the invoice doesn't depend on the original picture staying where it was.
+- An entry that ends on a later day shows its end time as `02:00 (17)`, with the day of the month, in lists and on invoices.
+
+Other changes in 0.7.0, with no schema change: line items are edited in place (swipe right to copy, left to delete); half-typed items are kept in the screen until they are complete and only complete items go on the invoice. The notification uses a custom layout with icon buttons for Pause/Resume, Stop and Stop & edit. Stop & edit opens `MainActivity` with `ACTION_STOP_EDIT`, which stops the timer and opens the entry editor. Pickers start with a search box and a + button instead of an "Add new" entry. Statistics has All and Custom periods.

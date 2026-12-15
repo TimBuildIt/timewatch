@@ -6,7 +6,12 @@ CREATE TABLE client (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
-    pending_sync INTEGER NOT NULL DEFAULT 1
+    pending_sync INTEGER NOT NULL DEFAULT 1,
+    -- Added in schema v7: contact details for invoices.
+    address TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT ''
 );
 
 selectAll:
@@ -18,6 +23,10 @@ VALUES (?, ?, ?, ?, ?, ?, NULL, 1);
 
 update:
 UPDATE client SET name = :name, default_rate_id = :defaultRateId, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
+
+updateContact:
+UPDATE client SET address = :address, phone = :phone, email = :email, notes = :notes, updated_at = :updatedAt, pending_sync = 1
 WHERE id = :id;
 
 softDelete:

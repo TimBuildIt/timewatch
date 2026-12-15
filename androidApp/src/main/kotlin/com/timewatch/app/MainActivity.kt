@@ -1,6 +1,9 @@
 package com.timewatch.app
 
 import android.Manifest
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import com.timewatch.app.ui.runAction
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,10 +24,30 @@ import com.timewatch.app.ui.theme.TimewatchTheme
 import com.timewatch.app.ui.theme.isDarkTheme
 
 class MainActivity : ComponentActivity() {
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** The notification's Stop & edit: stop the timer, then ask Home to open the finished entry. */
+    private fun handleIntent(intent: android.content.Intent?) {
+        if (intent?.action != TimerNotifier.ACTION_STOP_EDIT) return
+        intent.action = null
+        val container = (application as TimewatchApp).container
+        lifecycleScope.launch {
+            container.runAction {
+                val running = container.timeEntries.running(container.accountId) ?: return@runAction
+                container.timeEntries.punchOut(container.accountId)
+                container.editRequests.value = running.id
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as TimewatchApp).container
+        handleIntent(intent)
         // The running-timer notification needs this on Android 13+. Asked once; the setting can turn it off.
         if (Build.VERSION.SDK_INT >= 33 && container.settings.settings.value.timerNotification &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

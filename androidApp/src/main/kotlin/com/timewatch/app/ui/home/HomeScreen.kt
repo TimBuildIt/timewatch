@@ -29,6 +29,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,8 +76,14 @@ fun HomeScreen() {
     val settings by entriesVm.settings.collectAsStateWithLifecycle()
     var pickFor by remember { mutableStateOf<PickFor?>(null) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
-    var confirmStop by remember { mutableStateOf(false) }
     var confirmDeleteOf by remember { mutableStateOf<TimeEntry?>(null) }
+    val container = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.timewatch.app.TimewatchApp).container
+    val editRequest by container.editRequests.collectAsState()
+    LaunchedEffect(editRequest) {
+        val id = editRequest ?: return@LaunchedEffect
+        container.timeEntries.entry(id)?.let { editing = EditTarget.Existing(it) }
+        container.editRequests.value = null
+    }
     // "Punch out" only stops the timer; "Punch out & edit" also opens the finished entry.
     fun stop(time: kotlinx.datetime.LocalTime?) = vm.punchOut(time)
     fun stopAndEdit() = vm.punchOut(null) { stopped -> editing = EditTarget.Existing(stopped) }
@@ -99,7 +107,7 @@ fun HomeScreen() {
                 state = state,
                 onPunchIn = vm::punchIn,
                 onStartedAt = { pickFor = PickFor.StartedAt },
-                onPunchOut = { if (settings.confirmStop) confirmStop = true else stop(null) },
+                onPunchOut = { stop(null) },
                 onStoppedAt = { pickFor = PickFor.StoppedAt },
                 onTogglePause = vm::togglePause,
                 onPunchOutAndEdit = ::stopAndEdit,
@@ -158,17 +166,6 @@ fun HomeScreen() {
             initial = nowTime,
             onPick = { if (mode == PickFor.StartedAt) vm.punchInAt(it) else stop(it) },
             onDismiss = { pickFor = null },
-        )
-    }
-    if (confirmStop) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { confirmStop = false },
-            title = { Text("Stop the timer?") },
-            text = { Text("You've worked ${state.currentWorked.formatHm()} on this record.") },
-            confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { confirmStop = false; stop(null) }) { Text("Punch out") }
-            },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmStop = false }) { Text("Keep working") } },
         )
     }
     confirmDeleteOf?.let { entry ->

@@ -47,13 +47,12 @@ import androidx.compose.foundation.layout.size
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.TimeEntry
 
-/** Bar shown while entries are selected: count, select all, status menu, edit, delete. */
+/** Bar shown while entries are selected: count, select all, edit (client, project, rate, status), delete. */
 @Composable
 fun SelectionBar(
     count: Int,
     onClose: () -> Unit,
     onSelectAll: () -> Unit,
-    onStatus: (BillingStatus) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -63,30 +62,8 @@ fun SelectionBar(
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Clear selection") }
                 Text("$count selected", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 IconButton(onClick = onSelectAll) { Icon(Icons.Filled.SelectAll, contentDescription = "Select all shown") }
-                StatusMenu(onStatus)
-                IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, contentDescription = "Change client, project, rate") }
+                IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, contentDescription = "Change client, project, rate or status") }
                 IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "Delete selected") }
-            }
-        }
-    }
-}
-
-/** "Status" dropdown: sets the billing status of the selected entries. */
-@Composable
-private fun StatusMenu(onStatus: (BillingStatus) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        TextButton(onClick = { open = true }) {
-            Text("Status", color = MaterialTheme.colorScheme.onPrimaryContainer)
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            BillingStatus.entries.forEach { s ->
-                DropdownMenuItem(
-                    text = { Text(if (s == BillingStatus.Unbilled) "Not invoiced" else s.label) },
-                    leadingIcon = { Box(Modifier.size(14.dp).background(s.color())) },
-                    onClick = { open = false; onStatus(s) },
-                )
             }
         }
     }
@@ -123,8 +100,9 @@ private const val KEEP = "\u0000keep"
  * all selected entries agree, or "(mixed)" — and is only changed when the user picks something.
  */
 @Composable
-fun BulkEditDialog(selected: List<TimeEntry>, catalog: Catalog, currency: String, onApply: (BulkEdit) -> Unit, onDismiss: () -> Unit) {
+fun BulkEditDialog(selected: List<TimeEntry>, catalog: Catalog, currency: String, onApply: (BulkEdit, BillingStatus?) -> Unit, onDismiss: () -> Unit) {
     var edit by remember { mutableStateOf(BulkEdit()) }
+    var status by remember { mutableStateOf<BillingStatus?>(null) }
     fun <T> shared(values: List<T>): T? = values.distinct().singleOrNull()
     fun <T> current(change: Change<T>, values: List<T>): Pair<Boolean, T?> =
         if (change is Change.Set) true to change.value else (values.distinct().size == 1) to shared(values)
@@ -165,9 +143,19 @@ fun BulkEditDialog(selected: List<TimeEntry>, catalog: Catalog, currency: String
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val sharedStatus = selected.map { it.billingStatus }.distinct().singleOrNull()
+                PickerField(
+                    label = "Status",
+                    options = BillingStatus.entries.map { PickerOption(it.name, if (it == BillingStatus.Unbilled) "Not invoiced" else it.label) },
+                    selectedLabel = (status ?: sharedStatus)?.let { if (it == BillingStatus.Unbilled) "Not invoiced" else it.label } ?: "(mixed)",
+                    selectedId = (status ?: sharedStatus)?.name ?: KEEP,
+                    onSelect = { id -> status = BillingStatus.entries.firstOrNull { it.name == id } },
+                    noneLabel = null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
-        confirmButton = { TextButton(enabled = !edit.isEmpty, onClick = { onApply(edit) }) { Text("Apply") } },
+        confirmButton = { TextButton(enabled = !edit.isEmpty || status != null, onClick = { onApply(edit, status) }) { Text("Apply") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

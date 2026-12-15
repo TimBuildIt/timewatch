@@ -5,6 +5,7 @@ import app.cash.sqldelight.coroutines.mapToList
 import com.timewatch.shared.db.TimewatchDatabase
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.Client
+import com.timewatch.shared.model.ContactInfo
 import com.timewatch.shared.model.MileageRate
 import com.timewatch.shared.model.Overtime
 import com.timewatch.shared.model.Project
@@ -44,7 +45,9 @@ class CatalogRepository(
         db.mileageRateQueries.selectAll(accountId).asFlow().mapToList(ioContext),
     ) { clients, projects, tasks, rates, mileage ->
         Catalog(
-            clients = clients.map { Client(it.id, it.name, it.default_rate_id, it.deleted_at != null) },
+            clients = clients.map {
+                Client(it.id, it.name, it.default_rate_id, it.deleted_at != null, ContactInfo(it.address, it.phone, it.email, it.notes))
+            },
             projects = projects.map { Project(it.id, it.client_id, it.name, it.default_rate_id, it.deleted_at != null) },
             tasks = tasks.map { Task(it.id, it.project_id, it.name, it.deleted_at != null) },
             rates = rates.map {
@@ -67,12 +70,13 @@ class CatalogRepository(
         newId().also { db.clientQueries.insert(it, accountId, clean, defaultRateId, now(), now()) }
     }
 
-    suspend fun updateClient(accountId: String, id: String, name: String, defaultRateId: String?) = write {
+    suspend fun updateClient(accountId: String, id: String, name: String, defaultRateId: String?, contact: ContactInfo? = null) = write {
         val clean = requireName(name)
         if (db.clientQueries.selectAll(accountId).executeAsList()
                 .any { it.id != id && it.deleted_at == null && it.name.equals(clean, ignoreCase = true) }
         ) throw TimeTrackingException("A client named \"$clean\" already exists.")
         db.clientQueries.update(clean, defaultRateId, now(), id)
+        contact?.let { c -> db.clientQueries.updateContact(c.address.trim(), c.phone.trim(), c.email.trim(), c.notes.trim(), now(), id) }
     }
 
     /** Also removes the client's projects and their tasks from the pickers. Existing entries keep their history. */

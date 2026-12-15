@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -130,6 +131,8 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     var showNotes by rememberSaveable { mutableStateOf(true) }
     var pickRange by remember { mutableStateOf(false) }
     var extras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
+    var editingEntry by remember { mutableStateOf<com.timewatch.shared.model.TimeEntry?>(null) }
+    var showSettings by remember { mutableStateOf(false) }
 
     // Custom loads from the start of the week so weekly overtime is counted correctly.
     val range = remember(period, customFrom, customTo, periods) {
@@ -148,13 +151,13 @@ fun InvoiceBuilder(onBack: () -> Unit) {
         val dates = entries.filter(matches).flatMap { listOfNotNull(periods.dateOf(it.start), it.end?.let(periods::dateOf)) }
         (dates.minOrNull() ?: today) to (dates.maxOrNull() ?: today)
     }
-    val report = remember(entries, from, to, now, catalog, clientId, projectId, taskId, status, periods, number) {
-        val sheet = vm.timesheet(entries, now, catalog)
+    val sheet = remember(entries, now, catalog) { vm.timesheet(entries, now, catalog) }
+    val report = remember(sheet, from, to, clientId, projectId, taskId, status, periods, number) {
         ReportBuilder.build(sheet, from, to, catalog, clientName, matches).copy(invoiceNumber = number.trim().ifEmpty { null })
     }
     // Running entries aren't finished, so they never go on an invoice.
     val invoiceIds = report.rows.filter { it.end != null }.map { it.entryId }
-    val options = ExportOptions(showAmounts = showAmounts, showNotes = showNotes, extras = extras)
+    val options = settings.exportOptions(context, showAmounts, showNotes, extras, catalog.client(clientId)?.contact ?: com.timewatch.shared.model.ContactInfo())
     val canExport = report.rows.isNotEmpty() || extras.items.isNotEmpty()
     fun create() {
         scope.launch {
@@ -175,7 +178,8 @@ fun InvoiceBuilder(onBack: () -> Unit) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to invoices") }
-                Text("New invoice", style = MaterialTheme.typography.headlineSmall)
+                Text("New invoice", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                IconButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, contentDescription = "Invoice settings") }
             }
         }
         item {
@@ -300,18 +304,27 @@ fun InvoiceBuilder(onBack: () -> Unit) {
         }
         item { Text("Preview", style = MaterialTheme.typography.titleMedium) }
         item { PdfPreview(report, settings.currency, options) }
-        item { Text("Daily breakdown", style = MaterialTheme.typography.titleMedium) }
-        val workedDays = report.days.filter { it.worked > Duration.ZERO }
-        if (workedDays.isEmpty()) {
-            item { Text("No time recorded in this period.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        // The entries that go on this invoice.
+        val onInvoice = invoiceIds.toSet().let { ids -> entries.filter { it.id in ids }.sortedBy { it.start } }
+        item { Text("Entries on this invoice (${onInvoice.size})", style = MaterialTheme.typography.titleMedium) }
+        if (onInvoice.isEmpty()) {
+            item { Text("No finished entries match.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        items(workedDays, key = { it.date.toString() }) { day ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Text(Fmt.dayLong(day.date), modifier = Modifier.weight(1f))
-                Text(day.worked.formatHm(), fontWeight = FontWeight.SemiBold)
-            }
+        items(onInvoice, key = { it.id }) { entry ->
+            com.timewatch.app.ui.components.EntryRow(
+                com.timewatch.app.ui.EntryItem.of(entry, sheet), periods.timeZone, catalog, settings.currency, showDate = true,
+                onClick = { editingEntry = entry },
+            )
         }
     }
+
+    editingEntry?.let {
+        com.timewatch.app.ui.components.EntryEditor(
+            com.timewatch.app.ui.components.EditTarget.Existing(it), vm, catalogVm, catalog, settings.currency, periods.timeZone,
+            onClose = { editingEntry = null },
+        )
+    }
+    if (showSettings) InvoiceSettingsDialog(settings, container.settings) { showSettings = false }
 
     if (pickRange) {
         DateRangeDialog(

@@ -245,7 +245,6 @@ fun RecordsScreen() {
             count = selectedIds.size,
             onClose = { selectedIds = emptyList() },
             onSelectAll = { selectedIds = (selectedIds + listed.filter { it.end != null }.map { it.id }).distinct() },
-            onStatus = { s -> guard("Mark ${s.label.lowercase()}") { ids -> vm.setBillingStatus(ids, s) } },
             onEdit = { bulkEditing = true },
             onDelete = { confirmBulkDelete = true },
         )
@@ -418,9 +417,12 @@ fun RecordsScreen() {
 
     if (bulkEditing) {
         val chosen = entries.filter { it.id in selectedIds }
-        BulkEditDialog(chosen, catalog, settings.currency, onApply = { edit ->
+        BulkEditDialog(chosen, catalog, settings.currency, onApply = { edit, status ->
             bulkEditing = false
-            guard("Change entries") { ids -> vm.bulkEdit(ids, edit) {} }
+            guard("Change entries") { ids ->
+                if (!edit.isEmpty) vm.bulkEdit(ids, edit) {}
+                status?.let { vm.setBillingStatus(ids, it) }
+            }
         }, onDismiss = { bulkEditing = false })
     }
     if (confirmBulkDelete) {

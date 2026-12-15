@@ -59,12 +59,50 @@ data class TimeReport(
 }
 
 /** What an exported invoice/timesheet shows. */
-/** How to export, plus an invoice's line items and tax, which are listed after the time. */
+/** A column of the invoice PDF. Notes are not a column: they print on a line under each entry. */
+enum class InvoiceColumn(val label: String) {
+    Date("Date"),
+    Time("Time"),
+    Client("Client"),
+    Project("Project"),
+    Task("Task"),
+    Rate("Rate"),
+    Hours("Hours"),
+    Break("Break"),
+    Overtime("Overtime"),
+    Miles("Miles"),
+    DecimalHours("Hours (decimal)"),
+    Status("Status"),
+    Amount("Amount"),
+    ;
+
+    /** Money columns are left out when amounts are hidden. */
+    val isMoney: Boolean get() = this == Rate || this == Amount
+
+    companion object {
+        val DEFAULT: List<InvoiceColumn> = listOf(Date, Time, Project, Task, Rate, Hours, Break, Overtime, Amount)
+    }
+}
+
+/** Who the invoice is from (with an optional logo file) and who it is billed to. */
+data class InvoiceHeader(
+    val businessName: String = "",
+    val business: com.timewatch.shared.model.ContactInfo = com.timewatch.shared.model.ContactInfo(),
+    val logoPath: String? = null,
+    val billTo: com.timewatch.shared.model.ContactInfo = com.timewatch.shared.model.ContactInfo(),
+)
+
+/** How to export: the columns in order, the header, and an invoice's line items and tax (listed after the time). */
 data class ExportOptions(
     val showAmounts: Boolean = true,
     val showNotes: Boolean = true,
     val extras: com.timewatch.shared.model.InvoiceExtras = com.timewatch.shared.model.InvoiceExtras(),
-)
+    val columns: List<InvoiceColumn> = InvoiceColumn.DEFAULT,
+    val header: InvoiceHeader = InvoiceHeader(),
+) {
+    /** The columns to print: amounts hidden drops the money columns. */
+    val shownColumns: List<InvoiceColumn> get() = columns.filter { showAmounts || !it.isMoney }
+}
 
 object ReportBuilder {
     /**

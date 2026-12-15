@@ -67,7 +67,7 @@ fun MonthSwitcher(month: LocalDate, onChange: (LocalDate) -> Unit) {
 }
 
 /** One bar. [parts] (bottom to top) split it into colored pieces; empty draws one plain bar. */
-data class Bar(val label: String, val value: Duration, val parts: List<Pair<Color, Duration>> = emptyList())
+data class Bar(val label: String, val value: Duration, val parts: List<Pair<Color, Duration>> = emptyList(), val amountLabel: String? = null)
 
 /** Simple vertical bar chart of hours. */
 @Composable
@@ -91,6 +91,17 @@ fun BarChart(bars: List<Bar>, modifier: Modifier = Modifier, chartHeight: Int = 
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        bar.amountLabel?.let {
+                            Text(
+                                it,
+                                fontSize = 8.sp,
+                                lineHeight = 9.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                     if (bar.parts.isEmpty() || bar.value == Duration.ZERO) {
                         Box(

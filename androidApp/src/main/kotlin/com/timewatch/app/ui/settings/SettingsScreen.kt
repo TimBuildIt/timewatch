@@ -28,6 +28,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Upload
@@ -85,8 +86,9 @@ import java.util.Locale
 private enum class Category(val title: String, val summary: String, val icon: ImageVector) {
     Appearance("Appearance", "Light / dark, colors, language", Icons.Filled.Palette),
     Units("Units & formats", "Currency, week start, day start, 12/24-hour", Icons.Filled.Straighten),
-    Timer("Timer & entries", "Stopping the timer, swipe actions, invoices", Icons.Filled.Timer),
-    Notifications("Notifications", "Reminders", Icons.Filled.Notifications),
+    Timer("Timer & entries", "Stopping the timer, swipe actions", Icons.Filled.Timer),
+    Invoices("Invoices", "Your business, logo, columns and their order", Icons.Filled.Receipt),
+    Notifications("Notifications", "Running-timer notification", Icons.Filled.Notifications),
     Backup("Backup & restore", "Export, import, Time Tracker import, wipe", Icons.Filled.Backup),
     About("About", "App version", Icons.Filled.Info),
 }
@@ -131,7 +133,12 @@ fun SettingsScreen() {
                 Category.Appearance -> AppearancePage(settings, store)
                 Category.Units -> UnitsPage(settings, store)
                 Category.Timer -> TimerPage(settings, store)
-                Category.Notifications -> Hint("Nothing to set up yet. Reminders and a notification while the timer runs are planned.")
+                Category.Invoices -> com.timewatch.app.ui.reports.InvoiceSettingsContent(settings, store)
+                Category.Notifications -> SwitchRow(
+                    "Timer notification",
+                    "While the timer runs: client, project, task, time worked, start and break, with Pause, Stop and Stop & edit",
+                    settings.timerNotification,
+                ) { v -> store.update { it.copy(timerNotification = v) } }
                 Category.Backup -> BackupPage(container)
                 Category.About -> AboutPage()
             }
@@ -188,20 +195,12 @@ private fun UnitsPage(settings: AppSettings, store: SettingsStore) {
 
 @Composable
 private fun TimerPage(settings: AppSettings, store: SettingsStore) {
-    SwitchRow("Confirm before stopping the timer", null, settings.confirmStop) { v -> store.update { it.copy(confirmStop = v) } }
     Hint("\"Punch out\" just stops the timer. \"Punch out & edit\" (next to Pause) stops it and opens the entry.")
-    SwitchRow(
-        "Timer notification",
-        "While the timer runs: client, project, task, time worked, break, Pause and Stop",
-        settings.timerNotification,
-    ) { v -> store.update { it.copy(timerNotification = v) } }
     Section("Swipe an entry on Home to the left")
     DropdownSetting(SwipeAction.entries, settings.swipeLeft, { it.label }) { a -> store.update { it.copy(swipeLeft = a) } }
     Section("Swipe an entry on Home to the right")
     DropdownSetting(SwipeAction.entries, settings.swipeRight, { it.label }) { a -> store.update { it.copy(swipeRight = a) } }
     Hint("Deleting asks first. Resume starts the timer again on the same client, project, task and rate.")
-    Section("Invoices")
-    SwitchRow("Ask before creating an invoice", null, settings.confirmInvoice) { v -> store.update { it.copy(confirmInvoice = v) } }
 }
 
 @Composable

@@ -46,7 +46,7 @@ fun BillingStatus.color(): Color = when (this) {
  * One record:
  * ```
  * ▌ 07:05 – 19:45           ☕ 1h 03m   12h 33m
- * ▌ Client   Project · Task             $123
+ * ▌ Client   Project · Task    $25/h    $123
  * ▌ note
  * ```
  * The bar on the left shows billing status: red not invoiced, yellow invoiced, green paid.
@@ -67,7 +67,7 @@ fun EntryRow(
     val startDate = entry.start.toLocalDateTime(timeZone).date
     val endText = entry.end?.let { end ->
         val endDate = end.toLocalDateTime(timeZone).date
-        if (endDate == startDate) Fmt.time(end, timeZone) else "${Fmt.monthDay(endDate)} ${Fmt.time(end, timeZone)}"
+        if (endDate == startDate) Fmt.time(end, timeZone) else "${Fmt.time(end, timeZone)} (${endDate.dayOfMonth})"
     } ?: if (entry.isPaused) "on break" else "now"
     val times = buildString {
         if (showDate) append("${Fmt.dayShort(startDate)}  ")
@@ -123,6 +123,16 @@ fun EntryRow(
                             Box(Modifier.width(16.dp))
                         }
                         Text(project, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    // Rate per hour sits under the break time, left of the amount.
+                    entry.hourlyRateCents?.let {
+                        Text(
+                            "${formatMoney(it, currency)}/h",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = muted.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = 8.dp, end = 12.dp),
+                        )
                     }
                     item.amountCents?.let { Text(formatMoney(it, currency), fontWeight = FontWeight.SemiBold) }
                 }

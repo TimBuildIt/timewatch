@@ -2,7 +2,18 @@ package com.timewatch.shared.model
 
 import com.timewatch.shared.money.formatMoney
 
-data class Client(val id: String, val name: String, val defaultRateId: String?, val deleted: Boolean)
+data class Client(
+    val id: String,
+    val name: String,
+    val defaultRateId: String?,
+    val deleted: Boolean,
+    val contact: ContactInfo = ContactInfo(),
+)
+
+/** Address, phone, email and notes, e.g. of a client (for invoices). */
+data class ContactInfo(val address: String = "", val phone: String = "", val email: String = "", val notes: String = "") {
+    val isEmpty: Boolean get() = address.isBlank() && phone.isBlank() && email.isBlank()
+}
 
 data class Project(
     val id: String,

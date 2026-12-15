@@ -1,0 +1,7 @@
+-- Schema v6 -> v7 (app 0.7.0): client contact details, shown on invoices.
+-- Additive only; existing clients get empty details.
+
+ALTER TABLE client ADD COLUMN address TEXT NOT NULL DEFAULT '';
+ALTER TABLE client ADD COLUMN phone TEXT NOT NULL DEFAULT '';
+ALTER TABLE client ADD COLUMN email TEXT NOT NULL DEFAULT '';
+ALTER TABLE client ADD COLUMN notes TEXT NOT NULL DEFAULT '';

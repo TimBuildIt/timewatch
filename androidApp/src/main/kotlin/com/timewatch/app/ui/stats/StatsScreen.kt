@@ -57,7 +57,14 @@ import kotlin.time.DurationUnit
 
 private const val WEEKS_SHOWN = 12
 
-private enum class StatPeriod(val label: String) { Week("This week"), Month("This month"), Year("This year") }
+private enum class StatPeriod(val label: String, val short: String) {
+    Week("This week", "Week"), Month("This month", "Month"), Year("This year", "Year"), All("All time", "All"), Custom("Custom", "Custom"),
+}
+
+private val ALL_TIME = com.timewatch.shared.time.TimeRange(
+    kotlinx.datetime.Instant.parse("1970-01-01T00:00:00Z"),
+    kotlinx.datetime.Instant.parse("2200-01-01T00:00:00Z"),
+)
 
 /** Bright, non-status colors for clients in the rings (green, yellow and red mean billing status). */
 private val ClientColors = listOf(
@@ -81,17 +88,31 @@ fun StatsScreen() {
     val firstWeekStart = thisWeekStart.minus(WEEKS_SHOWN - 1, DateTimeUnit.WEEK)
     val yearStart = LocalDate(today.year, 1, 1)
     val loadFrom = periods.weekStart(minOf(firstWeekStart, yearStart))
-    val range = remember(today, periods) {
-        periods.dates(loadFrom, maxOf(thisWeekStart.plus(1, DateTimeUnit.WEEK), LocalDate(today.year + 1, 1, 1)))
+    var period by rememberSaveable { mutableStateOf(StatPeriod.Year) }
+    var customFrom by rememberSaveable(stateSaver = com.timewatch.app.ui.LocalDateSaver) { mutableStateOf(periods.monthStart(today)) }
+    var customTo by rememberSaveable(stateSaver = com.timewatch.app.ui.LocalDateSaver) { mutableStateOf(today) }
+    var pickRange by remember { mutableStateOf(false) }
+    // All loads everything; Custom loads from the start of its first week (weekly overtime) too.
+    val range = remember(today, periods, period, customFrom, customTo) {
+        when (period) {
+            StatPeriod.All -> ALL_TIME
+            else -> periods.dates(
+                minOf(loadFrom, if (period == StatPeriod.Custom) periods.weekStart(customFrom) else loadFrom),
+                maxOf(thisWeekStart.plus(1, DateTimeUnit.WEEK), LocalDate(today.year + 1, 1, 1), customTo.plus(1, DateTimeUnit.DAY)),
+            )
+        }
     }
     val entries by remember(range) { vm.observe(range) }.collectAsStateWithLifecycle(emptyList())
     val sheet = remember(entries, now, catalog, periods) { vm.timesheet(entries, now, catalog) }
 
-    var period by rememberSaveable { mutableStateOf(StatPeriod.Year) }
     val (from, to) = when (period) {
         StatPeriod.Week -> thisWeekStart to thisWeekStart.plus(1, DateTimeUnit.WEEK)
         StatPeriod.Month -> periods.monthStart(today).let { it to it.plus(1, DateTimeUnit.MONTH) }
         StatPeriod.Year -> yearStart to LocalDate(today.year + 1, 1, 1)
+        StatPeriod.Custom -> customFrom to customTo.plus(1, DateTimeUnit.DAY)
+        StatPeriod.All -> entries.minOfOrNull { periods.dateOf(it.start) }.let { first ->
+            (first ?: today) to maxOf(today, entries.maxOfOrNull { periods.dateOf(it.start) } ?: today).plus(1, DateTimeUnit.DAY)
+        }
     }
     val totals = sheet.totals(from, to)
     val inPeriod = sheet.entries(from, to)
@@ -103,6 +124,8 @@ fun StatsScreen() {
     val unpaid = sheet.totals(from, to) { it.billingStatus != com.timewatch.shared.model.BillingStatus.Paid }
     val workedDays = (generateSequence(from) { it.plus(1, DateTimeUnit.DAY) }.takeWhile { it < to && it <= today })
         .count { sheet.worked(it, it.plus(1, DateTimeUnit.DAY)) > Duration.ZERO }
+
+    val periodLabel = if (period == StatPeriod.Custom) "${Fmt.monthDay(customFrom)} – ${Fmt.monthDay(customTo)}" else period.label.lowercase()
 
     // Per client, largest share of hours first.
     val byClient = remember(sheet, from, to, catalog) {
@@ -118,7 +141,8 @@ fun StatsScreen() {
     fun bar(label: String, start: LocalDate, end: LocalDate): Bar {
         val t = sheet.totals(start, end)
         return Bar(
-            label, t.worked,
+            label, t.worked, amountLabel = t.amountCents?.takeIf { it > 0 }?.let { shortMoney(it, currency) },
+            parts =
             listOf(
                 StatusColors.Paid to t.paid - t.paidOvertime,
                 StatusColors.PaidOvertime to t.paidOvertime,
@@ -168,10 +192,10 @@ fun StatsScreen() {
             StatPeriod.entries.forEachIndexed { i, p ->
                 SegmentedButton(
                     selected = p == period,
-                    onClick = { period = p },
+                    onClick = { period = p; if (p == StatPeriod.Custom) pickRange = true },
                     shape = SegmentedButtonDefaults.itemShape(i, StatPeriod.entries.size, MaterialTheme.shapes.small),
                     icon = {},
-                ) { Text(p.label, maxLines = 1) }
+                ) { Text(p.short, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
             }
         }
         Card(Modifier.fillMaxWidth()) {
@@ -193,14 +217,10 @@ fun StatsScreen() {
         if (byClient.isNotEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
-                    Text("Share by client · ${period.label.lowercase()}", style = MaterialTheme.typography.titleSmall)
-                    Text("Outer ring: hours · inner ring: dollars", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        NestedRings(
-                            outer = byClient.map { it.color to it.worked.toDouble(DurationUnit.SECONDS) },
-                            inner = byClient.map { it.color to it.cents.toDouble() },
-                            size = 200.dp,
-                        )
+                    Text("Share by client · ${periodLabel}", style = MaterialTheme.typography.titleSmall)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        Ring("Hours", byClient.map { it.color to it.worked.toDouble(DurationUnit.SECONDS) }, totals.worked.formatHm())
+                        Ring("Dollars", byClient.map { it.color to it.cents.toDouble() }, shortMoney(amount, currency))
                     }
                     byClient.forEach { s ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -218,6 +238,14 @@ fun StatsScreen() {
         ChartCard("Last 7 days", last7)
         ChartCard("Last $WEEKS_SHOWN weeks", weeks)
         ChartCard("${today.year} by month", months)
+    }
+    if (pickRange) {
+        com.timewatch.app.ui.components.DateRangeDialog(
+            initialFrom = customFrom,
+            initialTo = customTo,
+            onPick = { a, b -> customFrom = a; customTo = b },
+            onDismiss = { pickRange = false },
+        )
     }
 }
 
@@ -246,31 +274,41 @@ private fun Cell(label: String, value: String, modifier: Modifier, accent: Color
     }
 }
 
-/** Two rings, one inside the other, each split by the shares given (color to value). */
+/** A ring split by the shares given (color to value), titled, with [center] in the middle. */
 @Composable
-private fun NestedRings(outer: List<Pair<Color, Double>>, inner: List<Pair<Color, Double>>, size: Dp) {
+private fun Ring(title: String, parts: List<Pair<Color, Double>>, center: String) {
     val track = MaterialTheme.colorScheme.surfaceVariant
-    Canvas(Modifier.size(size)) {
-        val stroke = this.size.minDimension * 0.13f
-        val gap = stroke * 0.35f
-        fun ring(parts: List<Pair<Color, Double>>, inset: Float) {
-            val topLeft = Offset(inset + stroke / 2, inset + stroke / 2)
-            val arcSize = Size(this.size.width - 2 * inset - stroke, this.size.height - 2 * inset - stroke)
-            val total = parts.sumOf { it.second }
-            if (total <= 0) {
-                drawArc(track, 0f, 360f, false, topLeft, arcSize, style = Stroke(stroke))
-                return
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.size(140.dp).padding(top = 6.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val stroke = this.size.minDimension * 0.16f
+                val topLeft = Offset(stroke / 2, stroke / 2)
+                val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
+                val total = parts.sumOf { it.second }
+                if (total <= 0) {
+                    drawArc(track, 0f, 360f, false, topLeft, arcSize, style = Stroke(stroke))
+                    return@Canvas
+                }
+                var startAngle = -90f
+                parts.forEach { (color, v) ->
+                    val sweep = (v / total * 360).toFloat()
+                    if (sweep > 0f) drawArc(color, startAngle, sweep, false, topLeft, arcSize, style = Stroke(stroke))
+                    startAngle += sweep
+                }
             }
-            var startAngle = -90f
-            parts.forEach { (color, v) ->
-                val sweep = (v / total * 360).toFloat()
-                if (sweep > 0f) drawArc(color, startAngle, sweep, false, topLeft, arcSize, style = Stroke(stroke))
-                startAngle += sweep
-            }
+            Text(center, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         }
-        ring(outer, 0f)
-        ring(inner, stroke + gap)
     }
+}
+
+/** Whole dollars, or "\$1.2k" from a thousand up, short enough for a bar label. */
+private fun shortMoney(cents: Long, currency: String): String {
+    val dollars = (cents + 50) / 100
+    if (dollars < 1000) return formatMoney(dollars * 100, currency).removeSuffix(".00")
+    val symbol = formatMoney(0, currency).substringBefore("0")
+    val k = dollars / 100 / 10.0
+    return symbol + (if (k >= 100) k.toLong().toString() else "%.1f".format(k).removeSuffix(".0")) + "k"
 }
 
 @Composable
