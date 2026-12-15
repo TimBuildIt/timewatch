@@ -113,6 +113,28 @@ class CatalogTest {
     }
 
     @Test
+    fun combiningProjectsAddsTheirTasksTogether() = runTest {
+        val acme = catalog.addClient(account, "Acme")
+        val p1 = catalog.addProject(account, "Project 1", acme)
+        val p2 = catalog.addProject(account, "Project 2", acme)
+        val framing1 = catalog.addTask(account, "Framing", p1)
+        catalog.addTask(account, "Roofing", p1)
+        val framing2 = catalog.addTask(account, "Framing", p2)
+        val trim = catalog.addTask(account, "Trim", p2)
+        val e1 = entries.addEntry(account, now - 3.hours, now - 2.hours, "", WorkSelection(acme, p2, framing2, null))
+        val e2 = entries.addEntry(account, now - 2.hours, now - 1.hours, "", WorkSelection(acme, p2, trim, null))
+
+        catalog.combine(account, com.timewatch.shared.data.CatalogKind.Project, p1, listOf(p1, p2))
+        val cat = catalog.observe(account).first()
+        assertEquals(listOf("Project 1"), cat.projectsFor(acme).map { it.name })
+        assertEquals(listOf("Framing", "Roofing", "Trim"), cat.tasksFor(p1).filter { it.projectId == p1 }.map { it.name }.sorted())
+        val byId = entries.observeRange(account, everything).first().associateBy { it.id }
+        assertEquals(framing1, byId.getValue(e1).work.taskId) // same-named task: one Framing
+        assertEquals("Trim", cat.task(byId.getValue(e2).work.taskId)!!.name)
+        assertEquals(p1, byId.getValue(e2).work.projectId)
+    }
+
+    @Test
     fun convertingMovesLevelsUpAndDown() = runTest {
         val acme = catalog.addClient(account, "Acme")
         val kitchen = catalog.addProject(account, "Kitchen", acme)

@@ -218,3 +218,10 @@ Migration `8.sqm` is additive. It adds `archived` to client, project and task, a
 ## 24. 0.13.1: seasonal themes
 
 `Seasons.christmasStart(year)` (shared) gives the first Sunday of Advent, the 4th Sunday before Dec 25. `isChristmas(date)` is true from then through Dec 31. `TimewatchTheme` checks the local date when it composes. If the `holidayThemes` setting is on (the default), it swaps in the Christmas color scheme, which overrides app or phone colors. It also provides `LocalHoliday`, so `BottomBar` can draw `ChristmasLights`. The lights are a static Canvas, so there's no animation cost.
+
+## 25. 0.14.0: reports numbered, invoice note, list sort and filter
+
+- **Reports** are still invoices with `showAmounts = false`. They share the invoice number series, and the PDF heading and file name call them "Report".
+- **Invoice note** (`paid_note`) belongs to the invoice whether it's paid or not. `InvoiceRepository.setNote` edits it, and un-paying keeps it. No schema change.
+- **Invoices tab sort and filter** are UI-only (`InvoiceSort`, `InvoiceFilter` in InvoicesScreen) and are not saved.
+- **Christmas extras** read `LocalHoliday`: `MangerIcon`, `SantaHat` (used by `AddFab` and Punch in), and a red selection box in the calendar with a white inner line so it shows on red days. Every "+" button now goes through `components/AddFab`.

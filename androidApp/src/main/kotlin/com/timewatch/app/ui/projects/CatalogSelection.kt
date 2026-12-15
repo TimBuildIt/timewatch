@@ -139,9 +139,9 @@ private fun archived(catalog: Catalog, item: PickedItem) = when (item.kind) {
 private fun CombineDialog(kind: CatalogKind, picked: List<PickedItem>, onDismiss: () -> Unit, onConfirm: (keepId: String) -> Unit) {
     var keep by remember { mutableStateOf(picked.first().id) }
     val below = when (kind) {
-        CatalogKind.Client -> "Their projects, tasks, time entries and invoices move to it. Projects with the same name become one."
-        CatalogKind.Project -> "Their tasks and time entries move to it. Tasks with the same name become one."
-        CatalogKind.Task -> "Their time entries move to it."
+        CatalogKind.Client -> "All their projects, tasks, time entries and invoices are added to it. A project they both have (same name) is kept once, with all its tasks."
+        CatalogKind.Project -> "All their tasks and time entries are added to it. E.g. Framing + Roofing and Framing + Trim give Framing, Roofing and Trim."
+        CatalogKind.Task -> "All their time entries are added to it."
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -158,7 +158,7 @@ private fun CombineDialog(kind: CatalogKind, picked: List<PickedItem>, onDismiss
                         Text(item.name, modifier = Modifier.padding(start = 8.dp))
                     }
                 }
-                Hint("$below The others are deleted. Entries keep their rates and amounts, invoiced and paid ones too.")
+                Hint("$below Only the emptied ${plural(kind, 2)} themselves are removed. Entries keep their rates and amounts, invoiced and paid ones too.")
             }
         },
         confirmButton = { TextButton(onClick = { onConfirm(keep) }) { Text("Combine") } },

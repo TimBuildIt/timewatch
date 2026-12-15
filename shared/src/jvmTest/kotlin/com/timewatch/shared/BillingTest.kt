@@ -237,6 +237,12 @@ class BillingTest {
         val inv = invoices.create(account, null, "G-1", LocalDate(2026, 12, 14), null, null, listOf(e1), 1.hours, null, true, true,
             groupBy = com.timewatch.shared.report.ReportGrouping.Week)
         assertEquals(com.timewatch.shared.report.ReportGrouping.Week, invoices.get(inv)!!.groupBy)
+        // The note can be set before paying and survives paying and un-paying.
+        invoices.setNote(inv, " call first ")
+        assertEquals("call first", invoices.get(inv)!!.paidNote)
+        invoices.setPaid(inv, true, "123", "call first", LocalDate(2026, 12, 15))
+        invoices.setPaid(inv, false)
+        assertEquals("call first", invoices.get(inv)!!.paidNote)
     }
 
     @Test

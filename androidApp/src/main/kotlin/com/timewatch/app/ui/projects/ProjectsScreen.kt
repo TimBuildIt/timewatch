@@ -227,12 +227,7 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
             }
         }
     }
-        if (!sel.active) FloatingActionButton(
-            onClick = { adding = true },
-            shape = MaterialTheme.shapes.small,
-            containerColor = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-        ) { Icon(Icons.Filled.Add, contentDescription = "New client") }
+        if (!sel.active) com.timewatch.app.ui.components.AddFab("New client", Modifier.align(Alignment.BottomEnd).padding(16.dp), onClick = { adding = true })
     }
     }
     if (adding) {
@@ -449,15 +444,13 @@ private fun QuickAdd(placeholder: String, onAdd: (String) -> Unit) {
 
 @Composable
 private fun RateList(catalog: Catalog, currency: String, vm: CatalogViewModel, onClick: (String) -> Unit) {
-    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
-            Column(Modifier.padding(16.dp)) { RateAdd(currency) { vm.addRate(it) } }
-            HorizontalDivider()
-        }
+    var adding by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
         if (catalog.activeRates.isEmpty()) {
             item {
                 Text(
-                    "No rates yet. Add one, then set it as a default on clients or projects. Tap a rate to set up overtime.",
+                    "No rates yet. Tap + to add one, then set it as a default on clients or projects. Tap a rate to set up overtime.",
                     modifier = Modifier.padding(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -485,6 +478,9 @@ private fun RateList(catalog: Catalog, currency: String, vm: CatalogViewModel, o
             HorizontalDivider()
         }
     }
+    com.timewatch.app.ui.components.AddFab("New rate", Modifier.align(Alignment.BottomEnd).padding(16.dp)) { adding = true }
+    }
+    if (adding) NewAmountDialog("New rate", "Rate name", "Per hour ($currency)", ::parseMoneyToCents, onDismiss = { adding = false }) { n, v -> adding = false; vm.addRate(RateInput(n, v)) }
 }
 
 private fun hours(minutes: Int): String = if (minutes % 60 == 0) "${minutes / 60}" else "%.2f".format(minutes / 60.0).trimEnd('0')
@@ -511,34 +507,6 @@ private fun parseHours(text: String): Result<Int?> {
         t.replace(',', '.').toDoubleOrNull()?.let { (it * 60).toInt() }
     }
     return if (minutes == null || minutes < 0) Result.failure(IllegalArgumentException()) else Result.success(minutes)
-}
-
-@Composable
-private fun RateAdd(currency: String, onAdd: (RateInput) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
-    val cents = parseMoneyToCents(amount)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(name, { name = it }, placeholder = { Text("Rate name") }, singleLine = true, modifier = Modifier.weight(1f))
-        OutlinedTextField(
-            amount, { amount = it },
-            placeholder = { Text("${currency}/h") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            isError = amount.isNotBlank() && cents == null,
-            modifier = Modifier.width(96.dp),
-        )
-        Button(
-            onClick = {
-                onAdd(RateInput(name.trim(), cents!!))
-                name = ""
-                amount = ""
-            },
-            enabled = cents != null,
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.height(56.dp),
-        ) { Text("Add") }
-    }
 }
 
 // ---- Edit dialogs
@@ -870,15 +838,13 @@ private fun RateDialog(id: String, catalog: Catalog, currency: String, vm: Catal
 
 @Composable
 private fun MileageList(catalog: Catalog, currency: String, vm: CatalogViewModel, onClick: (String) -> Unit) {
-    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
-            Column(Modifier.padding(16.dp)) { MileageAdd(currency) { vm.addMileageRate(it) } }
-            HorizontalDivider()
-        }
+    var adding by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
         if (catalog.activeMileageRates.isEmpty()) {
             item {
                 Text(
-                    "No mileage rates yet. Add one (for example IRS at 0.725 a mile), then pick it next to Miles on an entry.",
+                    "No mileage rates yet. Tap + to add one (for example IRS at 0.725 a mile), then pick it next to Miles on an entry.",
                     modifier = Modifier.padding(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -893,34 +859,9 @@ private fun MileageList(catalog: Catalog, currency: String, vm: CatalogViewModel
             HorizontalDivider()
         }
     }
-}
-
-@Composable
-private fun MileageAdd(currency: String, onAdd: (MileageInput) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
-    val mills = parseMoneyToMills(amount)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(name, { name = it }, placeholder = { Text("Rate name") }, singleLine = true, modifier = Modifier.weight(1f))
-        OutlinedTextField(
-            amount, { amount = it },
-            placeholder = { Text("${currency}/mi") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            isError = amount.isNotBlank() && mills == null,
-            modifier = Modifier.width(96.dp),
-        )
-        Button(
-            onClick = {
-                onAdd(MileageInput(name.trim(), mills!!))
-                name = ""
-                amount = ""
-            },
-            enabled = mills != null,
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.height(56.dp),
-        ) { Text("Add") }
+    com.timewatch.app.ui.components.AddFab("New mileage rate", Modifier.align(Alignment.BottomEnd).padding(16.dp)) { adding = true }
     }
+    if (adding) NewAmountDialog("New mileage rate", "Rate name", "Per mile ($currency)", ::parseMoneyToMills, onDismiss = { adding = false }) { n, v -> adding = false; vm.addMileageRate(MileageInput(n, v)) }
 }
 
 @Composable
@@ -976,15 +917,13 @@ private fun MileageDialog(id: String, catalog: Catalog, currency: String, vm: Ca
 
 @Composable
 private fun TaxList(catalog: Catalog, vm: CatalogViewModel, onClick: (String) -> Unit) {
-    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
-            Column(Modifier.padding(16.dp)) { TaxAdd { vm.addTaxRate(it) } }
-            HorizontalDivider()
-        }
+    var adding by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+    LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
         if (catalog.activeTaxRates.isEmpty()) {
             item {
                 Text(
-                    "No tax rates yet. Add one (for example Sales tax at 6.25%), then pick it when making an invoice. " +
+                    "No tax rates yet. Tap + to add one (for example Sales tax at 6.25%), then pick it when making an invoice. " +
                         "It is charged on the line items you tick as taxable.",
                     modifier = Modifier.padding(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1000,34 +939,9 @@ private fun TaxList(catalog: Catalog, vm: CatalogViewModel, onClick: (String) ->
             HorizontalDivider()
         }
     }
-}
-
-@Composable
-private fun TaxAdd(onAdd: (TaxInput) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
-    val pct = parsePercentToThousandths(amount)
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(name, { name = it }, placeholder = { Text("Tax name") }, singleLine = true, modifier = Modifier.weight(1f))
-        OutlinedTextField(
-            amount, { amount = it },
-            placeholder = { Text("%") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            isError = amount.isNotBlank() && pct == null,
-            modifier = Modifier.width(96.dp),
-        )
-        Button(
-            onClick = {
-                onAdd(TaxInput(name.trim(), pct!!))
-                name = ""
-                amount = ""
-            },
-            enabled = pct != null,
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.height(56.dp),
-        ) { Text("Add") }
+    com.timewatch.app.ui.components.AddFab("New tax rate", Modifier.align(Alignment.BottomEnd).padding(16.dp)) { adding = true }
     }
+    if (adding) NewAmountDialog("New tax rate", "Tax name", "Percent (%)", ::parsePercentToThousandths, onDismiss = { adding = false }) { n, v -> adding = false; vm.addTaxRate(TaxInput(n, v)) }
 }
 
 @Composable
@@ -1060,4 +974,39 @@ private fun TaxDialog(id: String, catalog: Catalog, vm: CatalogViewModel, onClos
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+/** Name and amount for a new rate, mileage rate or tax: the same "+" then dialog as new clients. */
+@Composable
+private fun <T : Any> NewAmountDialog(
+    title: String,
+    nameLabel: String,
+    amountLabel: String,
+    parse: (String) -> T?,
+    onDismiss: () -> Unit,
+    onAdd: (String, T) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var amount by remember { mutableStateOf("") }
+    val value = parse(amount)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text(nameLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    amount, { amount = it },
+                    label = { Text(amountLabel) },
+                    singleLine = true,
+                    isError = amount.isNotBlank() && value == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (value != null) onAdd(name.trim(), value) }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onAdd(name.trim(), value!!) }, enabled = value != null) { Text("Add") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

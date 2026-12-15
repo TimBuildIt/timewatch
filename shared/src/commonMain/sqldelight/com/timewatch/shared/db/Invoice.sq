@@ -74,3 +74,6 @@ WHERE client_id = :fromClient AND deleted_at IS NULL;
 
 setGroupBy:
 UPDATE invoice SET group_by = :groupBy, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
+
+setNote:
+UPDATE invoice SET paid_note = :note, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;

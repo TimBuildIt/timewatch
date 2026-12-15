@@ -72,12 +72,15 @@ class CalendarDays(
 }
 
 /** Colors shared by every calendar view. */
-private class CalendarColors(val empty: Color, val text: Color, val selected: Color, val today: Color)
+private class CalendarColors(val empty: Color, val text: Color, val selected: Color, val today: Color, val selectedInner: Color? = null)
 
 @Composable
 private fun calendarColors(): CalendarColors {
     val c = MaterialTheme.colorScheme
-    return CalendarColors(c.surfaceVariant.copy(alpha = 0.5f), c.onSurface, c.onSurface, c.tertiary)
+    // Christmas: the selected days get a red box.
+    val selected = if (com.timewatch.app.ui.theme.LocalHoliday.current == com.timewatch.app.ui.theme.Holiday.Christmas) Color(0xFFE53935) else c.onSurface
+    // A thin white line inside the red box keeps it visible on red (not invoiced) days.
+    return CalendarColors(c.surfaceVariant.copy(alpha = 0.5f), c.onSurface, selected, c.tertiary, if (selected != c.onSurface) Color.White else null)
 }
 
 /**
@@ -99,6 +102,10 @@ private fun DrawScope.drawDayFill(topLeft: Offset, size: Size, parts: List<Pair<
 private fun DrawScope.drawMarks(topLeft: Offset, size: Size, date: LocalDate, days: CalendarDays, colors: CalendarColors, width: Float) {
     if (days.selected(date)) {
         drawRect(colors.selected, topLeft + Offset(width / 2, width / 2), Size(size.width - width, size.height - width), style = Stroke(width))
+        colors.selectedInner?.let { inner ->
+            val w = width / 2
+            drawRect(inner, topLeft + Offset(width + w / 2, width + w / 2), Size(size.width - 2 * width - w, size.height - 2 * width - w), style = Stroke(w))
+        }
     } else if (date == days.today) {
         drawRect(colors.today, topLeft + Offset(width / 2, width / 2), Size(size.width - width, size.height - width), style = Stroke(width))
     }

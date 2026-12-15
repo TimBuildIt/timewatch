@@ -48,7 +48,7 @@ object ReportExporter {
 
     fun shareCsv(context: Context, report: TimeReport, currency: String, options: ExportOptions, onError: (String) -> Unit) =
         export(context, onError) {
-            val file = File(reportsDir(context), "${baseName(report)}.csv")
+            val file = File(reportsDir(context), "${baseName(report, options)}.csv")
             // BOM so Excel opens the file as UTF-8.
             file.writeText("﻿" + CsvExporter.toCsv(report, currency, options))
             file to "text/csv"
@@ -56,7 +56,7 @@ object ReportExporter {
 
     fun sharePdf(context: Context, report: TimeReport, currency: String, options: ExportOptions, onError: (String) -> Unit) =
         export(context, onError) {
-            val file = File(reportsDir(context), "${baseName(report)}.pdf")
+            val file = File(reportsDir(context), "${baseName(report, options)}.pdf")
             TimesheetPdf.write(report, currency, options, file)
             file to "application/pdf"
         }
@@ -64,7 +64,7 @@ object ReportExporter {
     /** Opens the Android print dialog for the report as a PDF. [context] must be an Activity. */
     fun print(context: Context, report: TimeReport, currency: String, options: ExportOptions, onError: (String) -> Unit) {
         try {
-            val file = File(reportsDir(context), "${baseName(report)}.pdf")
+            val file = File(reportsDir(context), "${baseName(report, options)}.pdf")
             TimesheetPdf.write(report, currency, options, file)
             val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
             val adapter = PdfPrintAdapter(file) { paper -> TimesheetPdf.write(report, currency, options, file, paper) }
@@ -117,9 +117,9 @@ object ReportExporter {
 
     private fun reportsDir(context: Context) = File(context.cacheDir, "reports").apply { mkdirs() }
 
-    private fun baseName(report: TimeReport): String {
+    private fun baseName(report: TimeReport, options: ExportOptions): String {
         val client = report.clientName?.let { "_" + it.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-') }.orEmpty()
-        report.invoiceNumber?.let { return "invoice_" + it.replace(Regex("[^A-Za-z0-9-]+"), "-") + client }
+        report.invoiceNumber?.let { return (if (options.showAmounts) "invoice_" else "report_") + it.replace(Regex("[^A-Za-z0-9-]+"), "-") + client }
         return "timesheet${client}_${report.from}_${report.to}"
     }
 }
@@ -385,7 +385,7 @@ private object TimesheetPdf {
                 // Invoice number (or "Report"), the client and dates on the left.
                 val leftWidth = (logoRect?.left?.let { minOf(it, textRight - textW) } ?: (textRight - textW)) - margin - gap
                 var ly = margin + 18f
-                val heading = if (isReport) "Report" else report.invoiceNumber?.let { "Invoice $it" } ?: "Timesheet"
+                val heading = report.invoiceNumber?.let { if (isReport) "Report $it" else "Invoice $it" } ?: if (isReport) "Report" else "Timesheet"
                 page.canvas.drawText(fit(heading, leftWidth, title), margin, ly, title)
                 ly += 8f
                 report.clientName?.let {

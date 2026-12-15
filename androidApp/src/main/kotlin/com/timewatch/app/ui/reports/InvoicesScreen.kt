@@ -94,6 +94,11 @@ fun InvoicesScreen() {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val invoices by remember { container.scopedInvoices() }.collectAsStateWithLifecycle(null)
     var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var sort by rememberSaveable { mutableStateOf(InvoiceSort.Newest) }
+    var filter by rememberSaveable { mutableStateOf(InvoiceFilter.All.name) } // an InvoiceFilter, or "client:<id>"
+    val clientsWithInvoices = invoices.orEmpty().mapNotNull { it.clientId }.distinct()
+        .mapNotNull { id -> catalog.client(id)?.let { id to it.name } }.sortedBy { it.second.lowercase() }
+    val shown = invoices?.let { all -> sort.apply(all.filter { matches(it, filter) }) { catalog.client(it)?.name.orEmpty() } }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
@@ -103,11 +108,35 @@ fun InvoicesScreen() {
                     com.timewatch.app.ui.components.CompanyFilterChip()
                 }
             }
-            val list = invoices
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.timewatch.app.ui.components.PickerField(
+                        label = "Sort",
+                        options = InvoiceSort.entries.map { com.timewatch.app.ui.components.PickerOption(it.name, it.label) },
+                        selectedLabel = sort.label,
+                        selectedId = sort.name,
+                        onSelect = { id -> sort = InvoiceSort.entries.firstOrNull { it.name == id } ?: InvoiceSort.Newest },
+                        noneLabel = null,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val filterOptions = InvoiceFilter.entries.map { com.timewatch.app.ui.components.PickerOption(it.name, it.label) } +
+                        clientsWithInvoices.map { (id, name) -> com.timewatch.app.ui.components.PickerOption("client:$id", name) }
+                    com.timewatch.app.ui.components.PickerField(
+                        label = "Show",
+                        options = filterOptions,
+                        selectedLabel = filterOptions.firstOrNull { it.id == filter }?.label ?: InvoiceFilter.All.label,
+                        selectedId = filter,
+                        onSelect = { filter = it ?: InvoiceFilter.All.name },
+                        noneLabel = null,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            val list = shown
             if (list != null && list.isEmpty()) {
                 item {
                     Text(
-                        "No invoices yet. Tap + to make one from your recorded time.",
+                        if (invoices.orEmpty().isEmpty()) "No invoices yet. Tap + to make one from your recorded time." else "No invoices match. Change Show above.",
                         modifier = Modifier.padding(16.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -121,12 +150,7 @@ fun InvoicesScreen() {
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             }
         }
-        FloatingActionButton(
-            onClick = { building = true },
-            shape = MaterialTheme.shapes.small,
-            containerColor = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-        ) { Icon(Icons.Filled.Add, contentDescription = "New invoice") }
+        com.timewatch.app.ui.components.AddFab("New invoice", Modifier.align(Alignment.BottomEnd).padding(16.dp), onClick = { building = true })
     }
 }
 
@@ -155,7 +179,7 @@ private fun InvoiceRow(invoice: Invoice, catalog: Catalog, currency: String, exp
                 Text(invoice.totalCents?.let { formatMoney(it, currency) } ?: "", style = MaterialTheme.typography.titleMedium)
             }
             Text(
-                "${Fmt.date(invoice.issuedOn)} · ${invoice.worked.formatHoursMinutes()} · ${if (invoice.paid) "Paid" else "Not paid"}",
+                (if (invoice.showAmounts) "" else "Report · ") + "${Fmt.date(invoice.issuedOn)} · ${invoice.worked.formatHoursMinutes()} · ${if (invoice.paid) "Paid" else "Not paid"}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -179,6 +203,7 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
     var showPreview by remember { mutableStateOf(false) }
     var askPaid by remember { mutableStateOf(false) }
     var editPayment by remember { mutableStateOf(false) }
+    var editNote by remember { mutableStateOf(false) }
     val report = remember(entries, invoice, catalog, sheet) { invoiceReport(invoice, entries, catalog, sheet) }
     var extras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
     LaunchedEffect(invoice) { extras = container.invoices.extras(invoice, catalog.taxRate(invoice.taxRateId)?.name.orEmpty()) }
@@ -219,7 +244,6 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
                     listOfNotNull(
                         invoice.paidOn?.let { "Paid ${Fmt.date(it)}" } ?: "Paid",
                         invoice.checkNumber.takeIf { it.isNotBlank() }?.let { "Check #$it" },
-                        invoice.paidNote.takeIf { it.isNotBlank() },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
                     color = BillingStatus.Paid.color(),
@@ -228,6 +252,18 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
                 IconButton(onClick = { editPayment = true }) {
                     Icon(Icons.Filled.Edit, contentDescription = "Edit payment")
                 }
+            }
+        }
+        // The note is there paid or not.
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                invoice.paidNote.ifBlank { "No note" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (invoice.paidNote.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { editNote = true }) {
+                Icon(Icons.Filled.Edit, contentDescription = "Edit note")
             }
         }
         if (entries.isEmpty() && extras.items.isEmpty()) {
@@ -276,6 +312,21 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
             scope.launch { container.runAction { container.invoices.updatePayment(invoice.id, check, note, date) } }
         }
     }
+    if (editNote) {
+        var note by remember { mutableStateOf(invoice.paidNote) }
+        AlertDialog(
+            onDismissRequest = { editNote = false },
+            title = { Text("Note for ${invoice.number}") },
+            text = { OutlinedTextField(note, { note = it }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = {
+                TextButton(onClick = {
+                    editNote = false
+                    scope.launch { container.runAction { container.invoices.setNote(invoice.id, note) } }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editNote = false }) { Text("Cancel") } },
+        )
+    }
     if (confirmDelete) {
         com.timewatch.app.ui.components.ConfirmDeleteDialog(
             title = "Delete invoice ${invoice.number}?",
@@ -308,7 +359,7 @@ private fun invoiceReport(invoice: Invoice, entries: List<TimeEntry>, catalog: C
 private fun MarkPaidDialog(invoice: Invoice, editing: Boolean = false, onDismiss: () -> Unit, onConfirm: (check: String, note: String, date: kotlinx.datetime.LocalDate) -> Unit) {
     val today = kotlinx.datetime.Clock.System.now().toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()).date
     var check by remember { mutableStateOf(if (editing) invoice.checkNumber else "") }
-    var note by remember { mutableStateOf(if (editing) invoice.paidNote else "") }
+    var note by remember { mutableStateOf(invoice.paidNote) }
     var date by remember { mutableStateOf(if (editing) invoice.paidOn ?: today else today) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -328,4 +379,38 @@ private fun MarkPaidDialog(invoice: Invoice, editing: Boolean = false, onDismiss
         confirmButton = { TextButton(onClick = { onConfirm(check, note, date) }) { Text(if (editing) "Save" else "Mark paid") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Order of the invoice list. */
+private enum class InvoiceSort(val label: String) {
+    Newest("Newest first"), Oldest("Oldest first"), Number("Number"), Client("Client"), Amount("Amount (high to low)"), Unpaid("Unpaid first");
+
+    fun apply(list: List<Invoice>, clientName: (String?) -> String): List<Invoice> {
+        val newest = compareByDescending<Invoice> { it.issuedOn }.thenByDescending { it.number }
+        return when (this) {
+            Newest -> list.sortedWith(newest)
+            Oldest -> list.sortedWith(compareBy<Invoice> { it.issuedOn }.thenBy { it.number })
+            // Numbers compare by their digits, so INV-10 comes after INV-9.
+            Number -> list.sortedWith(compareBy<Invoice> { Regex("\\d+").findAll(it.number).lastOrNull()?.value?.toLongOrNull() ?: Long.MAX_VALUE }.thenBy { it.number })
+            Client -> list.sortedWith(compareBy<Invoice> { clientName(it.clientId).ifBlank { "\uFFFF" }.lowercase() }.then(newest))
+            Amount -> list.sortedWith(compareByDescending<Invoice> { (it.totalCents ?: 0) + it.itemsCents + it.taxCents }.then(newest))
+            Unpaid -> list.sortedWith(compareBy<Invoice> { it.paid }.then(newest))
+        }
+    }
+}
+
+/** Which invoices are listed; a client is also a choice ("client:<id>"). */
+private enum class InvoiceFilter(val label: String) {
+    All("All"), Unpaid("Unpaid"), Paid("Paid"), Invoices("Invoices only"), Reports("Reports only"),
+}
+
+private fun matches(invoice: Invoice, filter: String): Boolean = when {
+    filter.startsWith("client:") -> invoice.clientId == filter.removePrefix("client:")
+    else -> when (InvoiceFilter.entries.firstOrNull { it.name == filter } ?: InvoiceFilter.All) {
+        InvoiceFilter.All -> true
+        InvoiceFilter.Unpaid -> !invoice.paid
+        InvoiceFilter.Paid -> invoice.paid
+        InvoiceFilter.Invoices -> invoice.showAmounts
+        InvoiceFilter.Reports -> !invoice.showAmounts
+    }
 }

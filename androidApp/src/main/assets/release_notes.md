@@ -1,3 +1,11 @@
+## 0.14.0
+- Invoices tab: Sort (newest, oldest, number, client, amount, unpaid first) and Show (all, unpaid, paid, invoices only, reports only, or one client) dropdowns
+- Reports (no dollar amounts) now get a number too and print as "Report 0003"; the list marks them "Report"
+- Each invoice has a note you can add or edit with the pencil, paid or not; marking unpaid keeps it
+- Clients tab: Rates, Mileage and Tax now add with the + button, like clients
+- Combining projects adds their tasks together (Framing + Roofing and Framing + Trim give Framing, Roofing and Trim); the wording now says so
+- Christmas: a manger on the Home tab, Santa hats on Punch in and the + buttons, and red boxes around the days you select on the calendar
+
 ## 0.13.1
 - Christmas theme: red, green and gold colors with a string of lights over the bottom bar, from the 4th Sunday before Christmas through Dec 31
 - Turn it off under Settings → Appearance → Holiday themes

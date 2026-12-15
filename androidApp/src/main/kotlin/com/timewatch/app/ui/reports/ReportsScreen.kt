@@ -135,6 +135,8 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     BackHandler(enabled = com.timewatch.app.ui.LocalTabShown.current, onBack = onBack)
     var showAmounts by rememberSaveable { mutableStateOf(true) }
+    // A "report" is an invoice without dollar amounts: saved and numbered the same, shown as a report.
+    val kind = if (showAmounts) "Invoice" else "Report"
     var showNotes by rememberSaveable { mutableStateOf(true) }
     var groupBy by rememberSaveable { mutableStateOf(com.timewatch.shared.report.ReportGrouping.None) }
     var pickRange by remember { mutableStateOf(false) }
@@ -178,7 +180,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                 )
             }
             if (ok) {
-                container.showMessage("Invoice ${number.trim()} created")
+                container.showMessage("$kind ${number.trim()} created")
                 onBack()
             }
         }
@@ -314,7 +316,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     number, { number = it },
-                    label = { Text("Invoice number") },
+                    label = { Text("$kind number") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -324,7 +326,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
                     shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(containerColor = BillingStatus.Invoiced.color(), contentColor = Color.Black),
                     modifier = Modifier.height(56.dp),
-                ) { Text("Create invoice") }
+                ) { Text("Create ${kind.lowercase()}") }
             }
         }
         item { Text("Preview", style = MaterialTheme.typography.titleMedium) }
@@ -366,12 +368,12 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     if (confirmCreate) {
         AlertDialog(
             onDismissRequest = { confirmCreate = false },
-            title = { Text("Create invoice ${number.trim()}?") },
+            title = { Text("Create ${kind.lowercase()} ${number.trim()}?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "${invoiceIds.size} ${if (invoiceIds.size == 1) "entry" else "entries"} (${Fmt.date(from)} – ${Fmt.date(to)}${clientName?.let { ", $it" }.orEmpty()}) " +
-                        "will be saved on this invoice and marked invoiced. Paid entries stay paid. You can share the PDF from the invoice list.",
+                        "will be saved on this ${kind.lowercase()} and marked invoiced. Paid entries stay paid. You can share the PDF from the invoice list.",
                     )
                     if (!extras.isEmpty) Text(
                         "Plus ${extras.describe(settings.currency)}. Total ${formatMoney((report.totalAmountCents ?: 0) + extras.itemsCents + extras.taxCents, settings.currency)}.",

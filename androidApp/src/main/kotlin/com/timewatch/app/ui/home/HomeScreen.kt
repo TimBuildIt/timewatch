@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -243,12 +246,20 @@ private fun Controls(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (running == null) {
-                Button(
-                    onClick = onPunchIn,
-                    enabled = state.loaded,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.weight(1f).height(56.dp),
-                ) { ButtonContent(Icons.Filled.PlayArrow, "Punch in") }
+                Box(Modifier.weight(1f)) {
+                    Button(
+                        onClick = onPunchIn,
+                        enabled = state.loaded,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                    ) { ButtonContent(Icons.Filled.PlayArrow, "Punch in") }
+                    if (com.timewatch.app.ui.theme.LocalHoliday.current == com.timewatch.app.ui.theme.Holiday.Christmas) {
+                        com.timewatch.app.ui.theme.SantaHat(
+                            androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.TopEnd)
+                                .offset(x = 8.dp, y = (-22).dp).rotate(18f),
+                        )
+                    }
+                }
                 OutlinedButton(
                     onClick = onStartedAt,
                     enabled = state.loaded,

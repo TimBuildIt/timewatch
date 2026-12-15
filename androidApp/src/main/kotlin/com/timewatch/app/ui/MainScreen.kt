@@ -137,7 +137,7 @@ private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            tab.icon,
+                            if (tab == Tab.Home && com.timewatch.app.ui.theme.LocalHoliday.current == com.timewatch.app.ui.theme.Holiday.Christmas) com.timewatch.app.ui.theme.MangerIcon else tab.icon,
                             contentDescription = null,
                             tint = if (isSelected) colors.onPrimary else colors.onSurfaceVariant,
                         )

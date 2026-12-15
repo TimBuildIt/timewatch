@@ -486,12 +486,7 @@ fun RecordsScreen() {
             }
             item(key = "filler") { Spacer(if (measuredFor !== listedKey) Modifier.fillParentMaxHeight() else Modifier.height(with(density) { fillerPx.toDp() })) }
         }
-        if (!selecting) FloatingActionButton(
-            onClick = { editing = EditTarget.New },
-            shape = MaterialTheme.shapes.small,
-            containerColor = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-        ) { Icon(Icons.Filled.Add, contentDescription = "Add entry") }
+        if (!selecting) com.timewatch.app.ui.components.AddFab("Add entry", Modifier.align(Alignment.BottomEnd).padding(16.dp), onClick = { editing = EditTarget.New })
     }
     }
 

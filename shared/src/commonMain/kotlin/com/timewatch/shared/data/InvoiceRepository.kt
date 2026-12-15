@@ -131,10 +131,12 @@ class InvoiceRepository(
     suspend fun setPaid(invoiceId: String, paid: Boolean, checkNumber: String = "", note: String = "", paidOn: LocalDate? = null) = withContext(ioContext) {
         val now = clock.now()
         db.transaction {
+            // The note belongs to the invoice, paid or not: un-paying keeps it.
+            val keptNote = db.invoiceQueries.selectById(invoiceId).executeAsOneOrNull()?.paid_note.orEmpty()
             db.invoiceQueries.updatePaid(
                 if (paid) "paid" else "invoiced",
                 if (paid) checkNumber.trim() else "",
-                if (paid) note.trim() else "",
+                if (paid) note.trim() else keptNote,
                 if (paid) paidOn?.toString() else null,
                 now.ms, invoiceId,
             )
@@ -146,6 +148,11 @@ class InvoiceRepository(
     /** Changes how a paid invoice was paid, without touching its entries. */
     suspend fun updatePayment(invoiceId: String, checkNumber: String, note: String, paidOn: LocalDate?) = withContext(ioContext) {
         db.invoiceQueries.updatePaid("paid", checkNumber.trim(), note.trim(), paidOn?.toString(), clock.now().ms, invoiceId)
+    }
+
+    /** The invoice's note, editable whether it is paid or not. */
+    suspend fun setNote(invoiceId: String, note: String) = withContext(ioContext) {
+        db.invoiceQueries.setNote(note.trim(), clock.now().ms, invoiceId)
     }
 
     /** Removes the invoice from the history. All its entries go back to not invoiced, paid ones too (their amounts unlock). */
