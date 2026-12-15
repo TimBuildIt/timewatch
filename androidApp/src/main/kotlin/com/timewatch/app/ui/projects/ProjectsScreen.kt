@@ -23,8 +23,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -86,6 +90,7 @@ fun ProjectsScreen() {
     val currency = settings.currency
     var tab by rememberSaveable { mutableStateOf(CatalogTab.Clients) }
     var editing by remember { mutableStateOf<Editing?>(null) }
+    val stats = rememberClientStats(settingsVm, catalog)
 
     Column(Modifier.fillMaxSize()) {
         PrimaryTabRow(selectedTabIndex = tab.ordinal) {
@@ -94,7 +99,7 @@ fun ProjectsScreen() {
             }
         }
         when (tab) {
-            CatalogTab.Clients -> ClientTree(catalog, currency, vm) { editing = it }
+            CatalogTab.Clients -> ClientTree(catalog, currency, vm, stats) { editing = it }
             CatalogTab.Rates -> RateList(catalog, currency, vm) { editing = Editing.Rate(it) }
         }
     }
@@ -111,7 +116,7 @@ fun ProjectsScreen() {
 // ---- Clients › projects › tasks
 
 @Composable
-private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel, onEdit: (Editing) -> Unit) {
+private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel, stats: Map<String?, ClientStats>, onEdit: (Editing) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(listOf<String>()) }
     fun toggle(id: String) {
         expanded = if (id in expanded) expanded - id else expanded + id
@@ -130,7 +135,7 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
         if (catalog.activeClients.isEmpty() && orphanProjects.isEmpty()) {
             item {
                 Text(
-                    "No clients yet. Type a name above and tap Add, then open a client with the arrow to add its projects.",
+                    "No clients yet. Type a name above and tap Add, then tap a client to see its totals and add projects.",
                     modifier = Modifier.padding(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -148,10 +153,13 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
                     ).joinToString(" · "),
                     expanded = client.id in expanded,
                     onToggle = { toggle(client.id) },
-                    onClick = { onEdit(Editing.Client(client.id)) },
+                    onClick = { toggle(client.id) },
                 )
             }
             if (client.id in expanded) {
+                item(key = "s-${client.id}") {
+                    ClientDetails(stats[client.id] ?: ClientStats.EMPTY, currency) { onEdit(Editing.Client(client.id)) }
+                }
                 projectRows(projects, catalog, currency, vm, expanded, ::toggle, onEdit)
                 item(key = "add-p-${client.id}") {
                     AddRow(level = 1, placeholder = "New project for ${client.name}") { name ->
@@ -251,7 +259,7 @@ private fun TreeRow(
             if (expanded != null && onToggle != null) {
                 IconButton(onClick = onToggle) {
                     Icon(
-                        if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        if (expanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = if (expanded) "Close" else "Open",
                     )
                 }
@@ -518,6 +526,9 @@ private fun RateDialog(id: String, catalog: Catalog, currency: String, vm: Catal
     var daily by remember { mutableStateOf(rate.overtime.dailyMinutes?.let(::hours) ?: if (rate.overtime.isConfigured) "" else "8") }
     var weekly by remember { mutableStateOf(rate.overtime.weeklyMinutes?.let(::hours) ?: if (rate.overtime.isConfigured) "" else "40") }
     var percent by remember { mutableStateOf(rate.overtime.percent.toString()) }
+    var applyToExisting by remember { mutableStateOf(false) }
+    var unpaidCount by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(id) { unpaidCount = vm.unpaidEntriesWithRate(id) }
     val cents = parseMoneyToCents(amount)
     val dailyMinutes = parseHours(daily)
     val weeklyMinutes = parseHours(weekly)
@@ -528,7 +539,7 @@ private fun RateDialog(id: String, catalog: Catalog, currency: String, vm: Catal
 
     EditDialog(
         title = "Edit rate",
-        onSave = { if (cents != null && overtimeValid) vm.updateRate(id, RateInput(name, cents), overtime, onClose) },
+        onSave = { if (cents != null && overtimeValid) vm.updateRate(id, RateInput(name, cents), overtime, applyToExisting, onClose) },
         onDelete = { vm.deleteRate(id) },
         deleteWarning = "This rate will be removed from the lists. Existing time entries keep the amount they were recorded with.",
         onClose = onClose,
@@ -580,9 +591,24 @@ private fun RateDialog(id: String, catalog: Catalog, currency: String, vm: Catal
             )
         }
         Text(
-            "A new amount applies to new work; past entries keep the rate they were recorded with. Overtime settings apply when totals are calculated.",
+            "Changes apply to new work. Past entries keep the amount and overtime they were recorded with.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Row(
+            Modifier.fillMaxWidth().toggleable(applyToExisting, role = Role.Checkbox, onValueChange = { applyToExisting = it }),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = applyToExisting, onCheckedChange = null)
+            Column(Modifier.padding(start = 8.dp)) {
+                Text("Also apply to existing entries")
+                Text(
+                    unpaidCount?.let { "$it unpaid ${if (it == 1L) "entry uses" else "entries use"} this rate. " }.orEmpty() +
+                        "Paid entries never change.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }

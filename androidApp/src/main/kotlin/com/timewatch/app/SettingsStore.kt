@@ -90,13 +90,14 @@ class SettingsStore(context: Context) {
         rateId = prefs.getString("work.$accountId.rate", null),
     )
 
-    fun saveWork(accountId: String, work: WorkSelection) {
-        prefs.edit()
+    /** [sync] writes before returning (use before the app restarts). */
+    fun saveWork(accountId: String, work: WorkSelection, sync: Boolean = false) {
+        val editor = prefs.edit()
             .putString("work.$accountId.client", work.clientId)
             .putString("work.$accountId.project", work.projectId)
             .putString("work.$accountId.task", work.taskId)
             .putString("work.$accountId.rate", work.rateId)
-            .apply()
+        if (sync) editor.commit() else editor.apply()
     }
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =

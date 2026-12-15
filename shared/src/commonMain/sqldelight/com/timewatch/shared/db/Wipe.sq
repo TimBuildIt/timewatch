@@ -1,0 +1,12 @@
+-- Erases every record (Settings › Wipe database). Accounts stay so the app keeps working.
+-- Children first so foreign keys stay valid.
+wipeAll {
+    DELETE FROM time_pause;
+    DELETE FROM time_entry;
+    DELETE FROM invoice;
+    DELETE FROM task;
+    DELETE FROM project;
+    UPDATE client SET default_rate_id = NULL;
+    DELETE FROM client;
+    DELETE FROM rate;
+}

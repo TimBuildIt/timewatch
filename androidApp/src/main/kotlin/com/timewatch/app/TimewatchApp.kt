@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import com.timewatch.shared.data.AccountRepository
 import com.timewatch.shared.data.CatalogRepository
+import com.timewatch.shared.data.InvoiceRepository
+import com.timewatch.shared.importer.TimetrackerImporter
 import com.timewatch.shared.data.TimeEntryRepository
 import com.timewatch.shared.data.LocalDatabase
 import com.timewatch.shared.time.Periods
@@ -30,8 +32,10 @@ class AppContainer(context: Context) {
     private val database = localDatabase.db
     val settings = SettingsStore(context)
     val accounts = AccountRepository(database)
-    val timeEntries = TimeEntryRepository(database, ioContext = Dispatchers.IO)
+    val timeEntries = TimeEntryRepository(database, ioContext = Dispatchers.IO, periods = { periods })
     val catalog = CatalogRepository(database, ioContext = Dispatchers.IO)
+    val invoices = InvoiceRepository(database, timeEntries, ioContext = Dispatchers.IO)
+    val timetrackerImporter = TimetrackerImporter(database)
     val backup = DatabaseBackup(context, this)
 
     /** The account all entries are recorded under until multiple company servers are supported. */

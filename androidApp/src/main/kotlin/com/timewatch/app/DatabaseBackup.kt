@@ -5,6 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import com.timewatch.shared.data.LocalDatabase
 import com.timewatch.shared.data.TimeTrackingException
+import com.timewatch.shared.importer.ImportSummary
+import com.timewatch.shared.importer.TimetrackerReader
+import com.timewatch.shared.model.WorkSelection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
@@ -33,6 +36,9 @@ class DatabaseBackup(private val context: Context, private val container: AppCon
             val input = context.contentResolver.openInputStream(uri)
                 ?: throw TimeTrackingException("Couldn't open that file.")
             input.use { src -> incoming.outputStream().use { src.copyTo(it) } }
+            if (TimetrackerReader.isTimetrackerBackup(incoming)) {
+                throw TimeTrackingException("That is a Time Tracker backup. Use \"Import from Time Tracker\" instead.")
+            }
             LocalDatabase.validateBackup(incoming)
 
             val backups = File(context.filesDir, "backups").apply { mkdirs() }
@@ -51,6 +57,38 @@ class DatabaseBackup(private val context: Context, private val container: AppCon
             incoming.delete()
         }
         restart()
+    }
+
+    /**
+     * Adds the records of a "Time Tracker" app backup to the current data (nothing is replaced). The current
+     * data is saved to files/backups first. Importing the same file again adds nothing.
+     */
+    suspend fun importTimetracker(uri: Uri): ImportSummary = withContext(Dispatchers.IO) {
+        val incoming = File(context.cacheDir, "timetracker-import.db")
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: throw TimeTrackingException("Couldn't open that file.")
+            input.use { src -> incoming.outputStream().use { src.copyTo(it) } }
+            if (!TimetrackerReader.isTimetrackerBackup(incoming)) throw TimeTrackingException("That isn't a Time Tracker backup.")
+            val data = TimetrackerReader.read(incoming)
+            safetyCopy("before-timetracker-import")
+            container.timetrackerImporter.import(container.accountId, data, container.periods.timeZone)
+        } finally {
+            incoming.delete()
+        }
+    }
+
+    /** Erases every record after saving a copy to files/backups. Settings stay. The app restarts so no screen holds on to erased items. */
+    suspend fun wipe() = withContext(Dispatchers.IO) {
+        safetyCopy("before-wipe")
+        local.wipe()
+        container.settings.saveWork(container.accountId, WorkSelection.NONE, sync = true)
+        restart()
+    }
+
+    private fun safetyCopy(prefix: String) {
+        val backups = File(context.filesDir, "backups").apply { mkdirs() }
+        val stamp = Clock.System.now().toString().replace(":", "-").substringBefore(".")
+        File(backups, "$prefix-$stamp.db").outputStream().use { local.snapshotTo(it) }
     }
 
     private fun restart() {

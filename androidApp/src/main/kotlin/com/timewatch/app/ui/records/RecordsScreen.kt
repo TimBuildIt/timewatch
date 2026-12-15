@@ -1,5 +1,7 @@
 package com.timewatch.app.ui.records
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -98,6 +100,14 @@ fun RecordsScreen() {
     var sort by rememberSaveable { mutableStateOf(SortOrder.Newest) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var pickRange by remember { mutableStateOf(false) }
+    var selectedIds by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var bulkEditing by remember { mutableStateOf(false) }
+    var confirmBulkDelete by remember { mutableStateOf(false) }
+    val selecting = selectedIds.isNotEmpty()
+    fun toggleSelected(id: String) {
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+    }
+    BackHandler(enabled = selecting) { selectedIds = emptyList() }
 
     val selection: ClosedRange<LocalDate>? = selStart?.let { s -> LocalDate.parse(s)..LocalDate.parse(selEnd ?: s) }
 
@@ -191,6 +201,17 @@ fun RecordsScreen() {
         .filter { t -> (projectFilter.isEmpty() || t.projectId == null || t.projectId in projectFilter) && (t.projectId == null || projectOptions.any { it.id == t.projectId }) }
         .map { t -> PickerOption(t.id, catalog.project(t.projectId)?.let { "${t.name} · ${it.name}" } ?: t.name) }
 
+    Column(Modifier.fillMaxSize()) {
+    if (selecting) {
+        SelectionBar(
+            count = selectedIds.size,
+            onClose = { selectedIds = emptyList() },
+            onSelectAll = { selectedIds = (selectedIds + listed.filter { it.end != null }.map { it.id }).distinct() },
+            onStatus = { s -> vm.setBillingStatus(selectedIds, s) },
+            onEdit = { bulkEditing = true },
+            onDelete = { confirmBulkDelete = true },
+        )
+    }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
             item {
@@ -330,18 +351,34 @@ fun RecordsScreen() {
                         catalog,
                         settings.currency,
                         showDate = sort == SortOrder.Longest || sort == SortOrder.ByClient,
-                        onClick = { editing = EditTarget.Existing(entry) },
+                        onClick = { if (selecting) toggleSelected(entry.id) else editing = EditTarget.Existing(entry) },
+                        onLongClick = { toggleSelected(entry.id) },
+                        selected = entry.id in selectedIds,
                     )
                     HorizontalDivider(Modifier.padding(start = 5.dp), color = MaterialTheme.colorScheme.surfaceVariant)
                 }
             }
         }
-        FloatingActionButton(
+        if (!selecting) FloatingActionButton(
             onClick = { editing = EditTarget.New },
             shape = MaterialTheme.shapes.small,
             containerColor = MaterialTheme.colorScheme.primary,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         ) { Icon(Icons.Filled.Add, contentDescription = "Add entry") }
+    }
+    }
+
+    if (bulkEditing) {
+        val chosen = entries.filter { it.id in selectedIds }
+        BulkEditDialog(chosen, catalog, settings.currency, onApply = { edit ->
+            vm.bulkEdit(selectedIds, edit) { bulkEditing = false }
+        }, onDismiss = { bulkEditing = false })
+    }
+    if (confirmBulkDelete) {
+        ConfirmDeleteMany(selectedIds.size, onConfirm = {
+            confirmBulkDelete = false
+            vm.deleteAll(selectedIds) { selectedIds = emptyList() }
+        }, onDismiss = { confirmBulkDelete = false })
     }
 
     if (pickRange) {

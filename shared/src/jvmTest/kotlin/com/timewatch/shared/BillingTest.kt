@@ -1,0 +1,168 @@
+package com.timewatch.shared
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.timewatch.shared.data.AccountRepository
+import com.timewatch.shared.data.BulkEdit
+import com.timewatch.shared.data.CatalogRepository
+import com.timewatch.shared.data.Change
+import com.timewatch.shared.data.InvoiceRepository
+import com.timewatch.shared.data.TimeEntryRepository
+import com.timewatch.shared.data.createTimewatchDatabase
+import com.timewatch.shared.importer.TimetrackerBackup
+import com.timewatch.shared.importer.TimetrackerImporter
+import com.timewatch.shared.model.BillingStatus
+import com.timewatch.shared.model.Overtime
+import com.timewatch.shared.model.WorkSelection
+import com.timewatch.shared.model.nextInvoiceNumber
+import com.timewatch.shared.pay.Timesheet
+import com.timewatch.shared.time.Periods
+import com.timewatch.shared.time.TimeRange
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+
+class BillingTest {
+    private val now = Instant.parse("2026-12-14T18:00:00Z")
+    private val clock = object : Clock { override fun now() = now }
+    private val db = createTimewatchDatabase(JdbcSqliteDriver.IN_MEMORY)
+    private val catalog = CatalogRepository(db, clock)
+    private val entries = TimeEntryRepository(db, clock)
+    private val invoices = InvoiceRepository(db, entries, clock)
+    private val account = AccountRepository(db, clock).ensureDefaultAccount().id
+    private val everything = TimeRange(Instant.parse("2020-01-01T00:00:00Z"), Instant.parse("2030-01-01T00:00:00Z"))
+    private val periods = Periods(TimeZone.UTC)
+
+    private suspend fun all() = entries.observeRange(account, everything).first()
+    private suspend fun amount(id: String) = Timesheet(all(), periods, now).entryAmount(id)
+
+    @Test
+    fun rateChangeOnlyAffectsNewWorkUnlessApplied() = runTest {
+        val rate = catalog.addRate(account, "Std", 2000)
+        val old = entries.addEntry(account, now - 10.hours, now - 8.hours, "", WorkSelection(rateId = rate))
+        catalog.updateRate(rate, "Std", 3000, Overtime(dailyMinutes = 60, weeklyMinutes = null))
+        assertEquals(4000, amount(old)) // still 2 h × $20, no overtime
+        val new = entries.addEntry(account, now - 4.hours, now - 2.hours, "", WorkSelection(rateId = rate))
+        assertEquals(3000 + 4500, amount(new)) // 1 h regular + 1 h at 150%
+
+        catalog.updateRate(rate, "Std", 3000, Overtime.NONE, applyToExisting = true)
+        assertEquals(6000, amount(old))
+    }
+
+    @Test
+    fun paidEntriesNeverChange() = runTest {
+        val rate = catalog.addRate(account, "Std", 2000)
+        val paid = entries.addEntry(account, now - 10.hours, now - 8.hours, "", WorkSelection(rateId = rate))
+        entries.setBillingStatus(listOf(paid), BillingStatus.Paid)
+        assertEquals(4000, all().single().lockedAmountCents)
+
+        catalog.updateRate(rate, "Std", 5000, Overtime(60, null), applyToExisting = true)
+        assertEquals(2000, all().single().hourlyRateCents)
+        assertEquals(4000, amount(paid))
+
+        entries.setBillingStatus(listOf(paid), BillingStatus.Invoiced)
+        assertNull(all().single().lockedAmountCents)
+    }
+
+    @Test
+    fun breakMinutesReduceWorkedTime() = runTest {
+        val id = entries.addEntry(account, now - 3.hours, now, "", breakMinutes = 30)
+        assertEquals(150.minutes, all().single().worked(now))
+        entries.updateEntry(id, now - 3.hours, now, "", WorkSelection.NONE, breakMinutes = 45)
+        assertEquals(135.minutes, all().single().worked(now))
+        assertEquals(45.minutes, all().single().paused(now))
+    }
+
+    @Test
+    fun bulkEditKeepsWhatIsNotChanged() = runTest {
+        val a = catalog.addClient(account, "A")
+        val b = catalog.addClient(account, "B")
+        val rate = catalog.addRate(account, "Std", 2000)
+        val e1 = entries.addEntry(account, now - 10.hours, now - 9.hours, "", WorkSelection(clientId = a))
+        val e2 = entries.addEntry(account, now - 8.hours, now - 7.hours, "", WorkSelection(clientId = b))
+        entries.bulkEdit(listOf(e1, e2), BulkEdit(rateId = Change.Set(rate), status = Change.Set(BillingStatus.Invoiced)))
+        val byId = all().associateBy { it.id }
+        assertEquals(a, byId.getValue(e1).work.clientId)
+        assertEquals(b, byId.getValue(e2).work.clientId)
+        assertEquals(rate, byId.getValue(e2).work.rateId)
+        assertEquals(2000, byId.getValue(e1).hourlyRateCents)
+        assertEquals(BillingStatus.Invoiced, byId.getValue(e1).billingStatus)
+
+        entries.bulkEdit(listOf(e1, e2), BulkEdit(clientId = Change.Set(b)))
+        assertEquals(setOf(b), all().map { it.work.clientId }.toSet())
+
+        entries.deleteEntries(listOf(e1, e2))
+        assertEquals(0, all().size)
+    }
+
+    @Test
+    fun invoiceLinksEntriesAndPaysThem() = runTest {
+        val rate = catalog.addRate(account, "Std", 2000)
+        val e1 = entries.addEntry(account, now - 10.hours, now - 9.hours, "", WorkSelection(rateId = rate))
+        val inv = invoices.create(account, null, invoices.suggestNumber(account), LocalDate(2026, 12, 14), null, null, listOf(e1), 1.hours, 2000, true, true)
+        assertEquals("INV-0001", invoices.observe(account).first().single().number)
+        assertEquals("INV-0002", invoices.suggestNumber(account))
+        assertEquals(BillingStatus.Invoiced, all().single().billingStatus)
+        assertEquals(inv, all().single().invoiceId)
+
+        invoices.setPaid(inv, true)
+        assertEquals(BillingStatus.Paid, all().single().billingStatus)
+        assertEquals(2000, all().single().lockedAmountCents)
+        assertEquals(1, invoices.observeEntries(inv).first().size)
+
+        invoices.delete(inv)
+        assertEquals(0, invoices.observe(account).first().size)
+        assertEquals(BillingStatus.Paid, all().single().billingStatus) // paid stays paid
+    }
+
+    @Test
+    fun invoiceNumbersCountUp() {
+        assertEquals("INV-0001", nextInvoiceNumber(emptyList()))
+        assertEquals("2026-10", nextInvoiceNumber(listOf("2026-9", "2026-07")))
+        assertEquals("A100", nextInvoiceNumber(listOf("A099", "x")))
+    }
+
+    @Test
+    fun timetrackerImportIsRepeatable() = runTest {
+        val backup = TimetrackerBackup(
+            clients = listOf(TimetrackerBackup.Client(1, "Linn"), TimetrackerBackup.Client(2, "Dave")),
+            projects = listOf(TimetrackerBackup.Project(1, 1, "Linn Hourly", 25.0), TimetrackerBackup.Project(2, 2, "Dave hourly", 0.0)),
+            times = listOf(
+                TimetrackerBackup.Time(1, 1, "Linn", 1, "Linn Hourly", "planting", LocalDateTime(2026, 11, 21, 14, 40), LocalDateTime(2026, 11, 21, 17, 29), 0, 25.0, 70.42, 0),
+                TimetrackerBackup.Time(2, 2, "Dave", 2, "Dave hourly", "", LocalDateTime(2026, 7, 14, 17, 48), LocalDateTime(2026, 7, 15, 1, 43), 20, 0.0, 0.0, 3),
+            ),
+            invoices = listOf(TimetrackerBackup.Invoice(6, "INV-0001", 2, "Dave", LocalDate(2026, 8, 3), 455, 1303.21, 1303.21, listOf(2))),
+        )
+        val importer = TimetrackerImporter(db, clock)
+        val first = importer.import(account, backup, TimeZone.UTC)
+        assertEquals(2, first.entriesAdded)
+        assertEquals(1, first.invoicesAdded)
+        assertEquals(2, first.clientsAdded)
+        val second = importer.import(account, backup, TimeZone.UTC)
+        assertEquals(0, second.entriesAdded)
+        assertEquals(2, second.entriesSkipped)
+        assertEquals(0, second.invoicesAdded)
+
+        val list = all().associateBy { it.note }
+        val linn = list.getValue("planting")
+        assertEquals(2500, linn.hourlyRateCents)
+        assertEquals(BillingStatus.Unbilled, linn.billingStatus)
+        assertEquals(169.minutes, linn.worked(now))
+        val dave = list.getValue("")
+        assertEquals(BillingStatus.Paid, dave.billingStatus)
+        assertEquals(455.minutes, dave.worked(now))
+        val invoice = invoices.observe(account).first().single()
+        assertEquals(130321, invoice.totalCents)
+        assertEquals(true, invoice.paid)
+        assertEquals(invoice.id, dave.invoiceId)
+        assertEquals(2, catalog.observe(account).first().activeProjects.size)
+    }
+}

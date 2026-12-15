@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Settings
@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.timewatch.app.ui.home.HomeScreen
 import com.timewatch.app.ui.projects.ProjectsScreen
 import com.timewatch.app.ui.records.RecordsScreen
-import com.timewatch.app.ui.reports.ReportsScreen
+import com.timewatch.app.ui.reports.InvoicesScreen
 import com.timewatch.app.ui.settings.SettingsScreen
 import com.timewatch.app.ui.stats.StatsScreen
 import kotlinx.coroutines.flow.Flow
@@ -51,7 +51,7 @@ import kotlinx.coroutines.flow.Flow
 enum class Tab(val label: String, val icon: ImageVector) {
     Home("Home", Icons.Filled.Home),
     Records("Records", Icons.AutoMirrored.Filled.List),
-    Projects("Projects", Icons.Filled.Folder),
+    Projects("Clients", Icons.Filled.Groups),
     Statistics("Statistics", Icons.Filled.BarChart),
     Invoices("Invoices", Icons.Filled.Receipt),
     Settings("Settings", Icons.Filled.Settings),
@@ -74,7 +74,7 @@ fun MainScreen(messages: Flow<String>) {
                 Tab.Records -> RecordsScreen()
                 Tab.Projects -> ProjectsScreen()
                 Tab.Statistics -> StatsScreen()
-                Tab.Invoices -> ReportsScreen()
+                Tab.Invoices -> InvoicesScreen()
                 Tab.Settings -> SettingsScreen()
             }
         }

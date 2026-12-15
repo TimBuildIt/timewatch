@@ -18,6 +18,17 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TimePickerState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlin.math.abs
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
@@ -56,7 +67,9 @@ fun TimePickerDialogFor(title: String, initial: LocalTime, onPick: (LocalTime) -
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { TimePicker(state = state) },
+        text = {
+            Box(Modifier.swipeTimeHeader(state)) { TimePicker(state = state) }
+        },
         confirmButton = {
             TextButton(onClick = {
                 onPick(LocalTime(state.hour, state.minute))
@@ -115,6 +128,53 @@ fun DateRangeDialog(
                 }, Modifier.weight(1f))
             }
             DateRangePicker(state = state, title = null, headline = null, showModeToggle = false, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+/**
+ * Swipe sideways on the hour or minute numbers above the clock dial to change them. Watches touches
+ * before the picker does, and only takes over once a touch on the numbers moves sideways, so taps
+ * still work as usual.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Modifier.swipeTimeHeader(state: TimePickerState): Modifier {
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    return pointerInput(state) {
+        val headerHeight = with(density) { 96.dp.toPx() }
+        val headerWidth = with(density) { (if (state.is24hour) 216.dp else 280.dp).toPx() }
+        val hourEdge = with(density) { 108.dp.toPx() }
+        val hourStep = with(density) { 24.dp.toPx() }
+        val minuteStep = with(density) { 10.dp.toPx() }
+        val slop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (down.position.y > headerHeight) return@awaitEachGesture
+            val left = ((size.width - headerWidth) / 2).coerceAtLeast(0f)
+            val onHours = down.position.x < left + hourEdge
+            val startHour = state.hour
+            val startMinute = state.minute
+            var dragging = false
+            var applied = 0
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                val dx = change.position.x - down.position.x
+                val dy = change.position.y - down.position.y
+                if (!dragging && abs(dx) > slop && abs(dx) > abs(dy)) dragging = true
+                if (dragging) change.consume()
+                if (!change.pressed) break
+                if (dragging) {
+                    val steps = (dx / if (onHours) hourStep else minuteStep).toInt()
+                    if (steps != applied) {
+                        applied = steps
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (onHours) state.hour = Math.floorMod(startHour + steps, 24)
+                        else state.minute = Math.floorMod(startMinute + steps, 60)
+                    }
+                }
+            }
         }
     }
 }

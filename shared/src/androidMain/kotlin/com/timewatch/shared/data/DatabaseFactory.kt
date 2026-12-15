@@ -39,6 +39,9 @@ class LocalDatabase(private val context: Context, val name: String = "timewatch.
         db.transaction { file.inputStream().use { it.copyTo(out) } }
     }
 
+    /** Erases every record (accounts stay). Take a backup first. */
+    fun wipe() = db.wipeQueries.wipeAll()
+
     /** After this the database can't be used; the app must restart. */
     fun close() = driver.close()
 

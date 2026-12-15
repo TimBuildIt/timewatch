@@ -1,0 +1,49 @@
+-- An invoice sent to a client. Its entries point at it with time_entry.invoice_id.
+-- total_cents and worked_minutes are what the invoice said when it was made, kept as history.
+CREATE TABLE invoice (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES server_account(id),
+    client_id TEXT REFERENCES client(id),
+    number TEXT NOT NULL,
+    -- ISO dates (yyyy-mm-dd), local to the user.
+    issued_on TEXT NOT NULL,
+    period_from TEXT,
+    period_to TEXT,
+    worked_minutes INTEGER NOT NULL DEFAULT 0,
+    total_cents INTEGER,
+    status TEXT NOT NULL DEFAULT 'invoiced' CHECK (status IN ('invoiced', 'paid')),
+    show_amounts INTEGER NOT NULL DEFAULT 1,
+    show_notes INTEGER NOT NULL DEFAULT 1,
+    note TEXT NOT NULL DEFAULT '',
+    -- Set for invoices imported from another app, so importing twice doesn't duplicate them.
+    import_key TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX invoice_account ON invoice(account_id, issued_on);
+
+selectAll:
+SELECT * FROM invoice WHERE account_id = ? AND deleted_at IS NULL ORDER BY issued_on DESC, number DESC;
+
+selectById:
+SELECT * FROM invoice WHERE id = ?;
+
+selectNumbers:
+SELECT number FROM invoice WHERE account_id = ?;
+
+selectByImportKey:
+SELECT id FROM invoice WHERE account_id = ? AND import_key = ?;
+
+insert:
+INSERT INTO invoice (id, account_id, client_id, number, issued_on, period_from, period_to, worked_minutes, total_cents,
+    status, show_amounts, show_notes, note, import_key, created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1);
+
+updateStatus:
+UPDATE invoice SET status = :status, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
+
+softDelete:
+UPDATE invoice SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1 WHERE id = :id;

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -20,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,7 +66,8 @@ fun MonthSwitcher(month: LocalDate, onChange: (LocalDate) -> Unit) {
     }
 }
 
-data class Bar(val label: String, val value: Duration)
+/** One bar. [parts] (bottom to top) split it into colored pieces; empty draws one plain bar. */
+data class Bar(val label: String, val value: Duration, val parts: List<Pair<Color, Duration>> = emptyList())
 
 /** Simple vertical bar chart of hours. */
 @Composable
@@ -89,12 +92,21 @@ fun BarChart(bars: List<Bar>, modifier: Modifier = Modifier, chartHeight: Int = 
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight(fraction.coerceIn(0.01f, 0.85f))
-                            .background(if (bar.value > Duration.ZERO) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                    )
+                    if (bar.parts.isEmpty() || bar.value == Duration.ZERO) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight(fraction.coerceIn(0.01f, 0.85f))
+                                .background(if (bar.value > Duration.ZERO) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                        )
+                    } else {
+                        Column(Modifier.fillMaxWidth().fillMaxHeight(fraction.coerceIn(0.01f, 0.85f))) {
+                            // Drawn top to bottom, so reverse the bottom-to-top parts.
+                            bar.parts.asReversed().filter { it.second > Duration.ZERO }.forEach { (color, value) ->
+                                Box(Modifier.fillMaxWidth().weight((value / bar.value).toFloat()).background(color))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -111,4 +123,14 @@ fun BarChart(bars: List<Bar>, modifier: Modifier = Modifier, chartHeight: Int = 
             }
         }
     }
+}
+
+/** Dropdown / tree arrow: points right while closed, down while open. */
+@Composable
+fun ExpandArrow(expanded: Boolean, modifier: Modifier = Modifier, contentDescription: String? = null) {
+    Icon(
+        if (expanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = contentDescription,
+        modifier = modifier,
+    )
 }

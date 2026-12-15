@@ -1,0 +1,236 @@
+package com.timewatch.app.ui.reports
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.timewatch.app.TimewatchApp
+import com.timewatch.app.ui.CatalogViewModel
+import com.timewatch.app.ui.EntriesViewModel
+import com.timewatch.app.ui.EntryItem
+import com.timewatch.app.ui.Fmt
+import com.timewatch.app.ui.appViewModel
+import com.timewatch.app.ui.components.EditTarget
+import com.timewatch.app.ui.components.EntryEditor
+import com.timewatch.app.ui.components.EntryRow
+import com.timewatch.app.ui.components.ExpandArrow
+import com.timewatch.app.ui.components.color
+import com.timewatch.app.ui.rememberNow
+import com.timewatch.app.ui.runAction
+import com.timewatch.shared.model.BillingStatus
+import com.timewatch.shared.model.Catalog
+import com.timewatch.shared.model.Invoice
+import com.timewatch.shared.model.TimeEntry
+import com.timewatch.shared.money.formatMoney
+import com.timewatch.shared.report.ExportOptions
+import com.timewatch.shared.report.ReportBuilder
+import com.timewatch.shared.report.TimeReport
+import com.timewatch.shared.time.formatHoursMinutes
+import kotlinx.coroutines.launch
+
+/** Invoices tab: the invoice history, newest first. + makes a new invoice. */
+@Composable
+fun InvoicesScreen() {
+    var building by rememberSaveable { mutableStateOf(false) }
+    if (building) {
+        InvoiceBuilder(onBack = { building = false })
+        return
+    }
+
+    val context = LocalContext.current
+    val container = (context.applicationContext as TimewatchApp).container
+    val vm = appViewModel { EntriesViewModel(it) }
+    val catalogVm = appViewModel { CatalogViewModel(it) }
+    val catalog by catalogVm.catalog.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val invoices by remember { container.invoices.observe(container.accountId) }.collectAsStateWithLifecycle(null)
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+            item { Text("Invoices", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(16.dp)) }
+            val list = invoices
+            if (list != null && list.isEmpty()) {
+                item {
+                    Text(
+                        "No invoices yet. Tap + to make one from your recorded time.",
+                        modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(list.orEmpty(), key = { it.id }) { invoice ->
+                InvoiceRow(invoice, catalog, settings.currency, expanded = open == invoice.id) {
+                    open = if (open == invoice.id) null else invoice.id
+                }
+                if (open == invoice.id) InvoiceDetails(invoice, catalog, settings.currency, vm, catalogVm)
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+            }
+        }
+        FloatingActionButton(
+            onClick = { building = true },
+            shape = MaterialTheme.shapes.small,
+            containerColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+        ) { Icon(Icons.Filled.Add, contentDescription = "New invoice") }
+    }
+}
+
+/**
+ * ```
+ * ▌ INV-0007   Acme                 $1,234.00  >
+ * ▌ Dec 14, 2026 · 32h 15m
+ * ```
+ * Yellow bar while unpaid, green once paid.
+ */
+@Composable
+private fun InvoiceRow(invoice: Invoice, catalog: Catalog, currency: String, expanded: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clickable(onClick = onClick)) {
+        Box(Modifier.width(5.dp).fillMaxHeight().background(invoice.status.color()))
+        Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(invoice.number, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    catalog.client(invoice.clientId)?.name ?: "",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = 16.dp),
+                )
+                Text(invoice.totalCents?.let { formatMoney(it, currency) } ?: "", style = MaterialTheme.typography.titleMedium)
+            }
+            Text(
+                "${Fmt.date(invoice.issuedOn)} · ${invoice.worked.formatHoursMinutes()} · ${if (invoice.paid) "Paid" else "Not paid"}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        ExpandArrow(expanded, Modifier.align(Alignment.CenterVertically).padding(horizontal = 12.dp))
+    }
+}
+
+/** Under an opened invoice: its entries, and paid / PDF / delete actions. */
+@Composable
+private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String, vm: EntriesViewModel, catalogVm: CatalogViewModel) {
+    val context = LocalContext.current
+    val container = (context.applicationContext as TimewatchApp).container
+    val scope = rememberCoroutineScope()
+    val entries by remember(invoice.id) { container.invoices.observeEntries(invoice.id) }.collectAsStateWithLifecycle(emptyList())
+    val now by rememberNow()
+    val periods = vm.periods
+    val sheet = remember(entries, now, catalog) { vm.timesheet(entries, now, catalog) }
+    var editing by remember { mutableStateOf<EditTarget?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var showPreview by remember { mutableStateOf(false) }
+    val report = remember(entries, invoice, catalog, sheet) { invoiceReport(invoice, entries, catalog, sheet) }
+    val options = ExportOptions(showAmounts = invoice.showAmounts, showNotes = invoice.showNotes)
+
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val target = if (invoice.paid) BillingStatus.Invoiced else BillingStatus.Paid
+            Button(
+                onClick = { scope.launch { container.runAction { container.invoices.setPaid(invoice.id, !invoice.paid) } } },
+                shape = MaterialTheme.shapes.small,
+                colors = ButtonDefaults.buttonColors(containerColor = target.color(), contentColor = Color.Black),
+                modifier = Modifier.weight(1f),
+            ) { Text(if (invoice.paid) "Mark not paid" else "Mark paid") }
+            OutlinedButton(
+                onClick = { report?.let { ReportExporter.sharePdf(context, it, currency, options, container::showMessage) } },
+                enabled = report != null,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("PDF")
+            }
+            IconButton(onClick = { confirmDelete = true }) {
+                Icon(Icons.Filled.Delete, contentDescription = "Delete invoice", tint = MaterialTheme.colorScheme.error)
+            }
+        }
+        if (entries.isEmpty()) {
+            Text("No entries are linked to this invoice.", modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        entries.forEach { entry ->
+            EntryRow(
+                EntryItem.of(entry, sheet), periods.timeZone, catalog, currency, showDate = true,
+                onClick = { editing = EditTarget.Existing(entry) },
+            )
+        }
+        if (report != null) {
+            TextButton(onClick = { showPreview = !showPreview }, modifier = Modifier.padding(horizontal = 4.dp)) {
+                Text(if (showPreview) "Hide preview" else "Show PDF preview")
+            }
+            if (showPreview) Box(Modifier.padding(12.dp)) { PdfPreview(report, currency, options) }
+        }
+    }
+
+    editing?.let { EntryEditor(it, vm, catalogVm, catalog, currency, periods.timeZone, onClose = { editing = null }) }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete invoice ${invoice.number}?") },
+            text = { Text("It is removed from the history. Its entries stay, and go back to not invoiced unless they were paid.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch { container.runAction { container.invoices.delete(invoice.id) } }
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** The invoice as a report (for the PDF): its entries over its period. */
+private fun invoiceReport(invoice: Invoice, entries: List<TimeEntry>, catalog: Catalog, sheet: com.timewatch.shared.pay.Timesheet): TimeReport? {
+    if (entries.isEmpty()) return null
+    // Ends too, so work past midnight on the last day is included.
+    val dates = entries.flatMap { listOfNotNull(sheet.periods.dateOf(it.start), it.end?.let(sheet.periods::dateOf)) }
+    val from = minOf(invoice.periodFrom ?: dates.min(), dates.min())
+    val to = maxOf(invoice.periodTo ?: dates.max(), dates.max())
+    return ReportBuilder.build(sheet, from, to, catalog, catalog.client(invoice.clientId)?.name).copy(invoiceNumber = invoice.number)
+}

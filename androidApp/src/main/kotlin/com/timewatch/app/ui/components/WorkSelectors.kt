@@ -30,6 +30,7 @@ fun WorkSelectors(
                 label = "Client",
                 options = catalog.activeClients.map { PickerOption(it.id, it.name) },
                 selectedLabel = catalog.client(work.clientId)?.name,
+                selectedId = work.clientId,
                 onSelect = { onChange(work.withClient(it, catalog)) },
                 onAdd = { name -> catalogVm.addClient(name) { id -> onChange(work.withClient(id, catalog)) } },
                 modifier = it,
@@ -42,6 +43,7 @@ fun WorkSelectors(
                     PickerOption(p.id, if (owner != null) "${p.name} · $owner" else p.name)
                 },
                 selectedLabel = catalog.project(work.projectId)?.name,
+                selectedId = work.projectId,
                 onSelect = { onChange(work.withProject(it, catalog)) },
                 onAdd = { name ->
                     catalogVm.addProject(name, work.clientId) { id -> onChange(work.copy(projectId = id)) }
@@ -53,6 +55,7 @@ fun WorkSelectors(
                 label = "Task (optional)",
                 options = catalog.tasksFor(work.projectId).map { PickerOption(it.id, it.name) },
                 selectedLabel = catalog.task(work.taskId)?.name,
+                selectedId = work.taskId,
                 onSelect = { onChange(work.withTask(it, catalog)) },
                 onAdd = { name ->
                     work.projectId?.let { project -> catalogVm.addTask(name, project) { id -> onChange(work.copy(taskId = id)) } }
@@ -66,6 +69,7 @@ fun WorkSelectors(
                 label = "Rate",
                 options = catalog.activeRates.map { PickerOption(it.id, it.label(currency)) },
                 selectedLabel = catalog.rate(work.rateId)?.label(currency),
+                selectedId = work.rateId,
                 onSelect = { onChange(work.withRate(it)) },
                 onAdd = { text ->
                     RateInput.parse(text)?.let { input ->

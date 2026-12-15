@@ -24,9 +24,10 @@ data class WorkPiece(
 /**
  * The single place that turns entries into per-day worked time and money:
  *  - splits entries into working days following [Periods.dayStart] and [Periods.daySplit];
- *  - applies each rate's [com.timewatch.shared.model.Overtime] rule, counting time on that rate
- *    per day and per week in chronological order;
- *  - prices regular time at the entry's recorded rate and overtime at the rule's percentage.
+ *  - applies each entry's copy of its rate's [com.timewatch.shared.model.Overtime] rule, counting
+ *    time on that rate per day and per week in chronological order;
+ *  - prices regular time at the entry's recorded rate and overtime at the rule's percentage;
+ *  - paid entries with a locked amount always show that amount.
  *
  * Weekly overtime depends on earlier days of the week, so pass every entry from the start of the
  * week of the earliest date you will ask about. Filtering (by client etc.) is done when asking,
@@ -44,14 +45,15 @@ class Timesheet(
     init {
         val dayUsed = HashMap<Pair<String, LocalDate>, Duration>()
         val weekUsed = HashMap<Pair<String, LocalDate>, Duration>()
-        pieces = entries.sortedBy { it.start }.flatMap { entry ->
-            val rate = rateOf(entry.work.rateId)
-            val rule = rate?.overtime?.takeIf { it.isConfigured }
+        val computed = entries.sortedBy { it.start }.flatMap { entry ->
+            // The entry's own copy of the overtime rule; only entries without one fall back to the rate.
+            val rule = (entry.overtime ?: rateOf(entry.work.rateId)?.overtime)?.takeIf { it.isConfigured }
+            val counter = entry.work.rateId ?: entry.id
             split(entry).map { (date, worked) ->
                 var overtime = Duration.ZERO
                 if (rule != null) {
-                    val dayKey = rate.id to date
-                    val weekKey = rate.id to periods.weekStart(date)
+                    val dayKey = counter to date
+                    val weekKey = counter to periods.weekStart(date)
                     val dayBefore = dayUsed[dayKey] ?: Duration.ZERO
                     val weekBefore = weekUsed[weekKey] ?: Duration.ZERO
                     val dayRoom = rule.dailyMinutes?.let { (it.minutes - dayBefore).coerceAtLeast(Duration.ZERO) } ?: Duration.INFINITE
@@ -65,6 +67,19 @@ class Timesheet(
                 WorkPiece(entry, date, worked, overtime, amount)
             }
         }
+        // Paid entries keep the amount they were paid at, shared over their days by worked time.
+        pieces = computed.groupBy { it.entry.id }.values.flatMap { list ->
+            val locked = list.first().entry.lockedAmountCents ?: return@flatMap list
+            val total = list.fold(Duration.ZERO) { t, p -> t + p.worked }
+            var left = locked
+            list.mapIndexed { i, p ->
+                val share = if (i == list.lastIndex) left
+                else if (total == Duration.ZERO) 0L
+                else (locked * p.worked.inWholeSeconds) / total.inWholeSeconds.coerceAtLeast(1)
+                left -= share
+                p.copy(amountCents = share)
+            }
+        }.sortedBy { it.entry.start }
         byEntry = pieces.groupBy { it.entry.id }
     }
 

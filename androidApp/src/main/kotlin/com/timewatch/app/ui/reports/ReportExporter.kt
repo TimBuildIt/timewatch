@@ -88,6 +88,7 @@ object ReportExporter {
 
     private fun baseName(report: TimeReport): String {
         val client = report.clientName?.let { "_" + it.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-') }.orEmpty()
+        report.invoiceNumber?.let { return "invoice_" + it.replace(Regex("[^A-Za-z0-9-]+"), "-") + client }
         return "timesheet${client}_${report.from}_${report.to}"
     }
 }
@@ -166,7 +167,7 @@ private object TimesheetPdf {
             y = MARGIN
             if (pageNo == 1) {
                 y += 18
-                page.canvas.drawText("Timesheet", MARGIN, y, title)
+                page.canvas.drawText(report.invoiceNumber?.let { "Invoice $it" } ?: "Timesheet", MARGIN, y, title)
                 y += 18
                 report.clientName?.let {
                     page.canvas.drawText("Client: $it", MARGIN, y, bold)

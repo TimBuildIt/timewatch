@@ -10,12 +10,12 @@ The server and sync are planned for a later release.
 
 | Area | What it does |
 |---|---|
-| **Home** | Punch in / out (or enter the time you actually started or stopped), live timer, breaks, today / week / year totals, client · project · task · rate selectors |
-| **Records** | Week, month and year calendars; select any date range; filter by client, project, task and billing status; sort; edit or add entries |
-| **Projects** | Clients with their projects and tasks in one tree; hourly rates with optional overtime |
-| **Statistics** | Totals and charts by day, week and month |
-| **Invoices** | Timesheets for any period and client, with or without amounts; PDF preview; PDF and CSV export; mark entries invoiced or paid |
-| **Settings** | Theme and colors, units and formats, timer behaviour, database backup and restore |
+| **Home** | Punch in / out (or enter the time you actually started or stopped), live timer, breaks, today / week / year totals, today's records by client |
+| **Records** | Week, month and year calendars; any date range; filters; long-press to select several entries and change status, client, project or rate, or delete them |
+| **Clients** | Each client's hours, earnings, invoices and effective hourly rate, with its projects and tasks; hourly rates with optional overtime |
+| **Statistics** | Totals and charts by day, week and month, colored by paid, invoiced and not invoiced |
+| **Invoices** | Invoice history with paid status; new invoices for any period and client, with or without amounts or notes; PDF preview; PDF and CSV export |
+| **Settings** | Theme and colors, units and formats, timer behaviour, backup and restore, import from Time Tracker, wipe |
 
 ## Install
 

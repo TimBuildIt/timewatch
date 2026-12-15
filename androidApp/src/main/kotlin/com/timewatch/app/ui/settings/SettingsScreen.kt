@@ -23,6 +23,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -69,6 +71,8 @@ import com.timewatch.app.DarkMode
 import com.timewatch.app.SettingsStore
 import com.timewatch.app.TimewatchApp
 import com.timewatch.app.ui.components.TimeBox
+import com.timewatch.app.ui.components.ExpandArrow
+import com.timewatch.app.ui.components.swipeAdjust
 import com.timewatch.app.ui.runAction
 import com.timewatch.app.ui.theme.dynamicColorAvailable
 import com.timewatch.shared.time.DaySplit
@@ -82,7 +86,7 @@ private enum class Category(val title: String, val summary: String, val icon: Im
     Units("Units & formats", "Currency, week start, day start, 12/24-hour", Icons.Filled.Straighten),
     Timer("Timer", "Stopping the timer", Icons.Filled.Timer),
     Notifications("Notifications", "Reminders", Icons.Filled.Notifications),
-    Backup("Backup & restore", "Export or import the database", Icons.Filled.Backup),
+    Backup("Backup & restore", "Export, import, Time Tracker import, wipe", Icons.Filled.Backup),
     About("About", "App version", Icons.Filled.Info),
 }
 
@@ -201,6 +205,14 @@ private fun BackupPage(container: AppContainer) {
         }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pendingImport = uri }
+    val timetrackerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            var summary: String? = null
+            container.runAction { summary = container.backup.importTimetracker(uri).describe() }
+            summary?.let(container::showMessage)
+        }
+    }
+    var wipeStep by remember { mutableStateOf(0) }
 
     Section("Export database")
     Hint("Saves every record, client, project and rate to one file. Keep it somewhere safe, like cloud storage or a computer.")
@@ -216,6 +228,49 @@ private fun BackupPage(container: AppContainer) {
         Icon(Icons.Filled.Upload, contentDescription = null)
         Spacer(Modifier.width(8.dp))
         Text("Import database")
+    }
+
+    HorizontalDivider()
+    Section("Import from Time Tracker")
+    Hint("Adds the clients, projects, entries and invoices from a Time Tracker app backup (timetracker_….db) to your data. Nothing here is replaced, and importing the same file twice adds nothing.")
+    OutlinedButton(onClick = { timetrackerLauncher.launch(arrayOf("*/*")) }, shape = MaterialTheme.shapes.small) {
+        Icon(Icons.Filled.Upload, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text("Import from Time Tracker")
+    }
+    HorizontalDivider()
+    Section("Wipe database")
+    Hint("Erases every record, client, project, rate and invoice on this phone. A copy is kept inside the app just in case. Settings stay.")
+    Button(
+        onClick = { wipeStep = 1 },
+        shape = MaterialTheme.shapes.small,
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+    ) {
+        Icon(Icons.Filled.DeleteForever, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text("Wipe database")
+    }
+
+    when (wipeStep) {
+        1 -> AlertDialog(
+            onDismissRequest = { wipeStep = 0 },
+            title = { Text("Wipe all data?") },
+            text = { Text("Every entry, client, project, rate and invoice on this phone will be erased. Export a backup first if you might want it back.") },
+            confirmButton = { TextButton(onClick = { wipeStep = 2 }) { Text("Continue", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { wipeStep = 0 }) { Text("Cancel") } },
+        )
+        2 -> AlertDialog(
+            onDismissRequest = { wipeStep = 0 },
+            title = { Text("Are you really sure?") },
+            text = { Text("This is the last step. All data will be erased and the app will restart.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    wipeStep = 0
+                    scope.launch { container.runAction { container.backup.wipe() } }
+                }) { Text("Erase everything", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { wipeStep = 0 }) { Text("Keep my data") } },
+        )
     }
 
     pendingImport?.let { uri ->
@@ -300,9 +355,9 @@ private fun <T> Choice(options: List<T>, selected: T, label: (T) -> String, onSe
 private fun <T> DropdownSetting(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { expanded = true }, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { expanded = true }, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth().swipeAdjust(options.indexOf(selected).coerceAtLeast(0), 40.dp, { i, n -> Math.floorMod(i + n, options.size) }) { onSelect(options[it]) }) {
             Text(label(selected), modifier = Modifier.weight(1f))
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            ExpandArrow(expanded)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->

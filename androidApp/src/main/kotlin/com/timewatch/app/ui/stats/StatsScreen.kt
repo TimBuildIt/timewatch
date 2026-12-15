@@ -23,6 +23,12 @@ import com.timewatch.app.ui.appViewModel
 import com.timewatch.app.ui.components.Bar
 import com.timewatch.app.ui.components.BarChart
 import com.timewatch.app.ui.components.StatTile
+import com.timewatch.app.ui.components.color
+import com.timewatch.shared.model.BillingStatus
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
 import com.timewatch.app.ui.rememberNow
 import com.timewatch.app.ui.CatalogViewModel
 import com.timewatch.shared.time.TimeRange
@@ -59,6 +65,16 @@ fun StatsScreen() {
     // Every range here is made of whole working days.
     fun total(r: TimeRange) = sheet.worked(periods.dateOf(r.start), periods.dateOf(r.end))
 
+    // Bars are split by billing status: paid (green) at the bottom, then invoiced (yellow), then not invoiced (red).
+    fun bar(label: String, r: TimeRange): Bar {
+        val from = periods.dateOf(r.start)
+        val to = periods.dateOf(r.end)
+        val parts = listOf(BillingStatus.Paid, BillingStatus.Invoiced, BillingStatus.Unbilled).map { s ->
+            s.color() to sheet.worked(from, to) { it.billingStatus == s }
+        }
+        return Bar(label, parts.fold(Duration.ZERO) { t, p -> t + p.second }, parts)
+    }
+
     val monthRange = periods.month(today)
     val monthDays = generateSequence(periods.monthStart(today)) { it.plus(1, DateTimeUnit.DAY) }
         .takeWhile { it <= today }
@@ -69,15 +85,15 @@ fun StatsScreen() {
 
     val last7 = (6 downTo 0).map { back ->
         val d = today.minus(back, DateTimeUnit.DAY)
-        Bar(Fmt.weekday(d), total(periods.day(d)))
+        bar(Fmt.weekday(d), periods.day(d))
     }
     val weeks = (0 until WEEKS_SHOWN).map { i ->
         val start = firstWeekStart.plus(i, DateTimeUnit.WEEK)
-        Bar(Fmt.monthDay(start), total(periods.week(start)))
+        bar(Fmt.monthDay(start), periods.week(start))
     }
     val months = (1..12).map { m ->
         val first = LocalDate(today.year, m, 1)
-        Bar(Fmt.monthShort(first).take(3), total(periods.month(first)))
+        bar(Fmt.monthShort(first).take(3), periods.month(first))
     }
 
     Column(
@@ -97,6 +113,7 @@ fun StatsScreen() {
             StatTile("Days worked (month)", workedDays.toString(), Modifier.weight(1f))
             StatTile("Avg per day worked", average.formatHm(), Modifier.weight(1f))
         }
+        StatusLegend()
         ChartCard("Last 7 days", last7)
         ChartCard("Last $WEEKS_SHOWN weeks", weeks)
         ChartCard("${today.year} by month", months)
@@ -109,6 +126,18 @@ private fun ChartCard(title: String, bars: List<Bar>) {
         Column(Modifier.padding(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 8.dp))
             BarChart(bars)
+        }
+    }
+}
+
+@Composable
+private fun StatusLegend() {
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf(BillingStatus.Paid to "Paid", BillingStatus.Invoiced to "Invoiced (pending)", BillingStatus.Unbilled to "Not invoiced").forEach { (s, label) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).background(s.color()))
+                Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            }
         }
     }
 }

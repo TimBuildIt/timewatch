@@ -17,6 +17,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -164,4 +169,63 @@ fun TimeBox(label: String, value: LocalTime, onChange: (LocalTime) -> Unit, modi
         }
     }
     if (pick) TimePickerDialogFor(label, value, onPick = onChange, onDismiss = { pick = false })
+}
+
+/**
+ * A length of time in hours and minutes (e.g. a break): swipe sideways on the hours or minutes to change
+ * them, tap to type them in. Never goes below zero.
+ */
+@Composable
+fun DurationBox(label: String, minutes: Int, onChange: (Int) -> Unit, modifier: Modifier = Modifier) {
+    var edit by remember { mutableStateOf(false) }
+    val clamp = { m: Int -> m.coerceIn(0, 24 * 60) }
+    LabeledBox(label, modifier) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            StepArrow(false) { onChange(clamp(minutes - 5)) }
+            Text(
+                "${minutes / 60} h",
+                textAlign = TextAlign.End,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier
+                    .weight(1f)
+                    .swipeAdjust(minutes, 24.dp, { m, n -> clamp(m + 60 * n) }, onChange)
+                    .clickable { edit = true }
+                    .padding(vertical = 14.dp),
+            )
+            Text(
+                " ${(minutes % 60).toString().padStart(2, '0')} m",
+                textAlign = TextAlign.Start,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier
+                    .weight(1f)
+                    .swipeAdjust(minutes, 12.dp, { m, n -> clamp(m + n) }, onChange)
+                    .clickable { edit = true }
+                    .padding(vertical = 14.dp),
+            )
+            StepArrow(true) { onChange(clamp(minutes + 5)) }
+        }
+    }
+    if (edit) {
+        var h by remember { mutableStateOf((minutes / 60).toString()) }
+        var m by remember { mutableStateOf((minutes % 60).toString()) }
+        val total = (h.trim().ifEmpty { "0" }.toIntOrNull() ?: -1).let { hh ->
+            (m.trim().ifEmpty { "0" }.toIntOrNull() ?: -1).let { mm -> if (hh < 0 || mm !in 0..59) null else hh * 60 + mm }
+        }
+        AlertDialog(
+            onDismissRequest = { edit = false },
+            title = { Text(label) },
+            text = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(h, { h = it }, label = { Text("Hours") }, singleLine = true, isError = total == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    OutlinedTextField(m, { m = it }, label = { Text("Minutes") }, singleLine = true, isError = total == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = total != null, onClick = { total?.let { onChange(clamp(it)) }; edit = false }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { edit = false }) { Text("Cancel") } },
+        )
+    }
 }

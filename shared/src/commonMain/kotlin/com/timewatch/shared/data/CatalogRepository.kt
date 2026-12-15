@@ -139,14 +139,24 @@ class CatalogRepository(
         }
     }
 
-    /** Changing a rate's amount affects new work only; entries keep the rate they were recorded with. */
-    suspend fun updateRate(id: String, name: String, hourlyCents: Long, overtime: Overtime = Overtime.NONE) = write {
+    /**
+     * Changing a rate's amount or overtime affects new work only: entries keep the copy of the rate they
+     * were recorded with. With [applyToExisting] the change is also copied onto existing entries that use
+     * this rate, except paid ones, which never change.
+     */
+    suspend fun updateRate(id: String, name: String, hourlyCents: Long, overtime: Overtime = Overtime.NONE, applyToExisting: Boolean = false) = write {
         requireAmount(hourlyCents)
         requireOvertime(overtime)
+        val now = now()
         db.rateQueries.update(
             name.trim(), hourlyCents,
-            overtime.dailyMinutes?.toLong(), overtime.weeklyMinutes?.toLong(), overtime.percent.toLong(), now(), id,
+            overtime.dailyMinutes?.toLong(), overtime.weeklyMinutes?.toLong(), overtime.percent.toLong(), now, id,
         )
+        if (applyToExisting) {
+            db.timeEntryQueries.applyRate(
+                hourlyCents, overtime.dailyMinutes?.toLong(), overtime.weeklyMinutes?.toLong(), overtime.percent.toLong(), now, id,
+            )
+        }
     }
 
     suspend fun deleteRate(id: String) = write { db.rateQueries.softDelete(now(), id) }

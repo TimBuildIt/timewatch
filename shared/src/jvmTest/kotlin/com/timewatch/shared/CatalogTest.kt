@@ -129,6 +129,9 @@ class CatalogTest {
         val entry = db.timeEntryQueries.selectById("e").executeAsOne()
         assertEquals(7500, entry.hourly_rate_cents)
         assertEquals("unbilled", entry.billing_status)
+        // v4: the rate's overtime rule is copied onto existing entries.
+        assertEquals(150, entry.overtime_percent)
+        assertEquals(0, entry.break_minutes)
         assertNull(db.taskQueries.selectAll("a").executeAsOne().project_id)
         assertEquals(150, db.rateQueries.selectById("r").executeAsOne().overtime_percent)
         assertSameColumnsAsFreshInstall(driver)
@@ -149,7 +152,7 @@ class CatalogTest {
         assertEquals("old", entry.note)
         assertNull(entry.client_id)
         db.clientQueries.insert("c", "a", "Acme", null, 0, 0)
-        db.timeEntryQueries.updateWork("c", null, null, null, null, 1, "e")
+        db.timeEntryQueries.updateWork("c", null, null, null, null, null, null, null, 1, "e")
         assertEquals("c", db.timeEntryQueries.selectById("e").executeAsOne().client_id)
 
         assertSameColumnsAsFreshInstall(driver)
@@ -159,7 +162,7 @@ class CatalogTest {
     private fun assertSameColumnsAsFreshInstall(driver: JdbcSqliteDriver) {
         val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         TimewatchDatabase.Schema.create(fresh)
-        for (table in listOf("server_account", "time_entry", "time_pause", "client", "project", "task", "rate")) {
+        for (table in listOf("server_account", "time_entry", "time_pause", "client", "project", "task", "rate", "invoice")) {
             assertEquals(columns(fresh, table), columns(driver, table), "columns of $table")
         }
     }

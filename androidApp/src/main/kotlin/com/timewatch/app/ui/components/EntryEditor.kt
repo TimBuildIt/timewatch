@@ -73,6 +73,8 @@ fun EntryEditor(
     var start by remember { mutableStateOf(initialStart) }
     var end by remember { mutableStateOf(initialEnd) }
     var note by remember { mutableStateOf(existing?.note ?: "") }
+    val initialBreak = existing?.let { e -> e.breakMinutes + e.pauses.filter { it.end != null }.sumOf { (it.end!! - it.start).inWholeMinutes }.toInt() } ?: 0
+    var breakMinutes by remember { mutableStateOf(initialBreak) }
     var work by remember { mutableStateOf(existing?.work ?: newWork) }
     var status by remember { mutableStateOf(existing?.billingStatus ?: BillingStatus.Unbilled) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -94,6 +96,7 @@ fun EntryEditor(
                 } else {
                     Text("End: still running", style = MaterialTheme.typography.bodyMedium)
                 }
+                DurationBox("Break", breakMinutes, { breakMinutes = it }, Modifier.fillMaxWidth())
                 WorkSelectors(catalog, work, currency, catalogVm, onChange = { work = it }, twoColumns = false)
                 OutlinedTextField(
                     value = note,
@@ -116,7 +119,7 @@ fun EntryEditor(
         },
         confirmButton = {
             TextButton(onClick = {
-                vm.save(existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, status, onSaved = onClose)
+                vm.save(existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, status, breakMinutes, onSaved = onClose)
             }) { Text("Save") }
         },
         dismissButton = {

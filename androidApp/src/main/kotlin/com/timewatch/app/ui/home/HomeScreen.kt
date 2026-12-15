@@ -49,6 +49,9 @@ import com.timewatch.app.ui.components.StatTile
 import com.timewatch.app.ui.components.TimePickerDialogFor
 import com.timewatch.app.ui.components.WorkSelectors
 import com.timewatch.shared.time.formatHm
+import com.timewatch.shared.time.formatHoursMinutes
+import com.timewatch.shared.money.formatMoney
+import androidx.compose.foundation.background
 import com.timewatch.shared.time.formatHms
 import kotlinx.datetime.Clock
 import kotlinx.datetime.toLocalDateTime
@@ -106,8 +109,28 @@ fun HomeScreen() {
                 Text("No entries yet today.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        items(state.todayEntries, key = { it.entry.id }) { item ->
-            EntryRow(item, state.timeZone, catalog, settings.currency, onClick = { editing = EditTarget.Existing(item.entry) })
+        state.todayGroups.forEach { group ->
+            item(key = "g-${group.clientId}") {
+                Row(
+                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        catalog.client(group.clientId)?.name ?: "No client",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    group.amountCents?.let {
+                        Text(formatMoney(it, settings.currency), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(end = 12.dp))
+                    }
+                    Text(group.worked.formatHoursMinutes(), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+            }
+            items(group.items, key = { it.entry.id }) { item ->
+                EntryRow(item, state.timeZone, catalog, settings.currency, onClick = { editing = EditTarget.Existing(item.entry) })
+            }
         }
     }
 

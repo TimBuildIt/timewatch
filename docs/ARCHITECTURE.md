@@ -62,7 +62,7 @@ Migration `2.sqm` only adds columns, so existing data is kept:
 - `rate.overtime_daily_minutes`, `rate.overtime_weekly_minutes`, `rate.overtime_percent`: optional overtime per rate. Either limit can be left empty. The percent defaults to 150.
 - `time_entry.billing_status`: `unbilled`, `invoiced` or `paid`. The Invoices tab marks the shown entries in bulk, and the entry editor changes one entry.
 
-Overtime is calculated when totals are shown; it is not stored. Changing a rate's overtime rules therefore also changes totals for past work. The hourly amount stays snapshotted on each entry.
+Overtime is calculated when totals are shown, from the copy of the rule stored on each entry (schema v4, see section 13).
 
 ## 11. Timesheet: one place for worked time and money
 
@@ -91,3 +91,44 @@ The week can start on any weekday.
   4. The app restarts, and older backups are migrated on open.
 
   If any check fails, nothing is replaced.
+
+## 13. Schema v4: rates are copied onto entries, paid work is locked
+
+Migration `3.sqm`, additive only.
+
+- **Rate copies.** An entry stores a copy of its rate: the hourly amount and the overtime rule (`overtime_*` columns). Editing a rate changes new work only. The rate dialog can also apply the change to existing entries ("Also apply to existing entries"). Even then, paid entries are skipped. The migration copied each rate's current overtime rule onto its existing entries, so nothing changes on upgrade.
+- **Paid amounts are locked.** When an entry is marked paid, its amount at that moment (with overtime) is stored in `locked_amount_cents`. `Timesheet` uses the stored amount for paid entries, so later edits elsewhere in the week cannot change what paid work is worth. Marking the entry anything other than paid clears the lock. Editing a paid entry on purpose re-locks it at its new value.
+- **Break time.** `break_minutes` is break time typed into the editor. It adds to the timer breaks (`time_pause`). Worked time subtracts both. Saving a different total break in the editor replaces the timer breaks with the typed value. Over several days, the typed break is spread over the entry by time.
+- **Invoices.** The `invoice` table keeps the invoice history: number, client, date, period, hours, total and status (invoiced or paid). Entries point at their invoice with `time_entry.invoice_id`.
+  - Creating an invoice marks its entries invoiced.
+  - Marking it paid marks its entries paid and locks their amounts.
+  - Deleting it is a soft delete. Its unpaid entries go back to not invoiced.
+- **Import keys.** `import_key` on entries and invoices records where an imported row came from, so importing the same file twice adds nothing.
+
+## 14. Importing Time Tracker backups
+
+`shared/importer` reads backups of the "Time Tracker" Android app (`timetracker_*.db`, an SQLite file with `TIMES`, `CLIENT`, `PROJECT` and `INVOICE` tables).
+
+Mapping:
+
+| Time Tracker | Timewatch |
+|---|---|
+| `CLIENT` | Client, matched by name |
+| `PROJECT` | Project under its client, matched by name |
+| `PROJECT.price` | Default rate, matched by amount |
+| `TIMES.date1` / `date2` | Start and end; local times in the phone's time zone |
+| `TIMES.breaks` | `break_minutes` |
+| `TIMES.notes` + `remark` | Note |
+| `TIMES.amountPerhour` | Rate copy |
+| `TIMES.status` | 0 means not invoiced, 3 means paid, other values mean invoiced |
+| `INVOICE` + `INVOICE_TIME` | Invoices and their entries |
+
+An invoice counts as paid when its payments cover its total. Its entries are then paid, with their stored amount locked.
+
+Before the import, the app saves the current database to `files/backups`. The whole import runs in one transaction.
+
+Not imported: expenses, mileage, tags and overtime tables (the sample file has none), and invoice tax and discount fields. The invoice keeps its stored total.
+
+## 15. Wipe
+
+Settings › Backup › Wipe database asks twice. It then saves a copy to `files/backups/before-wipe-<time>.db`, hard-deletes every record (accounts stay) and restarts the app. This is the one place rows are hard-deleted. There is no server yet, so no tombstones are needed for sync.

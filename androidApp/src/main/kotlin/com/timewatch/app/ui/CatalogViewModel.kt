@@ -46,8 +46,11 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     fun addRate(input: RateInput, overtime: Overtime = Overtime.NONE, onAdded: (String) -> Unit = {}) =
         run({ repo.addRate(accountId, input.name, input.hourlyCents, overtime) }, onAdded)
 
-    fun updateRate(id: String, input: RateInput, overtime: Overtime, onDone: () -> Unit = {}) =
-        run({ repo.updateRate(id, input.name, input.hourlyCents, overtime) }, { onDone() })
+    fun updateRate(id: String, input: RateInput, overtime: Overtime, applyToExisting: Boolean, onDone: () -> Unit = {}) =
+        run({ repo.updateRate(id, input.name, input.hourlyCents, overtime, applyToExisting) }, { onDone() })
+
+    /** Unpaid entries recorded with [rateId] — what "apply to existing entries" would change. */
+    suspend fun unpaidEntriesWithRate(rateId: String): Long = container.timeEntries.unpaidCountForRate(rateId)
 
     fun deleteRate(id: String) = run({ repo.deleteRate(id) }, {})
 

@@ -19,6 +19,18 @@ CREATE TABLE time_entry (
     hourly_rate_cents INTEGER,
     -- Added in schema v3: unbilled → invoiced → paid.
     billing_status TEXT NOT NULL DEFAULT 'unbilled' CHECK (billing_status IN ('unbilled', 'invoiced', 'paid')),
+    -- Added in schema v4.
+    -- Break time typed in by hand, on top of any timer breaks (time_pause rows).
+    break_minutes INTEGER NOT NULL DEFAULT 0 CHECK (break_minutes >= 0),
+    invoice_id TEXT REFERENCES invoice(id),
+    -- Snapshot of the rate's overtime rule. overtime_percent IS NULL means no snapshot (no rate).
+    overtime_daily_minutes INTEGER,
+    overtime_weekly_minutes INTEGER,
+    overtime_percent INTEGER,
+    -- What a paid entry was worth when it was marked paid. Totals use this so paid work never changes.
+    locked_amount_cents INTEGER,
+    -- Set for entries imported from another app, so importing twice doesn't duplicate them.
+    import_key TEXT,
     CHECK (end_at IS NULL OR end_at >= start_at)
 );
 
@@ -27,6 +39,10 @@ CREATE INDEX time_entry_account_start ON time_entry(account_id, start_at);
 selectById:
 SELECT * FROM time_entry
 WHERE id = ? AND deleted_at IS NULL;
+
+selectByIds:
+SELECT * FROM time_entry
+WHERE id IN :ids AND deleted_at IS NULL;
 
 selectRunning:
 SELECT * FROM time_entry
@@ -42,6 +58,19 @@ WHERE account_id = :accountId
   AND (end_at IS NULL OR end_at > :rangeStart)
 ORDER BY start_at DESC;
 
+selectForInvoice:
+SELECT * FROM time_entry
+WHERE invoice_id = ? AND deleted_at IS NULL
+ORDER BY start_at;
+
+selectAllActive:
+SELECT * FROM time_entry
+WHERE account_id = ? AND deleted_at IS NULL
+ORDER BY start_at;
+
+selectByImportKey:
+SELECT id FROM time_entry WHERE account_id = ? AND import_key = ?;
+
 selectFirstConflict:
 SELECT * FROM time_entry
 WHERE account_id = :accountId
@@ -54,8 +83,16 @@ LIMIT 1;
 
 insert:
 INSERT INTO time_entry (id, account_id, start_at, end_at, note, created_at, updated_at, deleted_at, pending_sync,
-    client_id, project_id, task_id, rate_id, hourly_rate_cents)
-VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?, ?, ?);
+    client_id, project_id, task_id, rate_id, hourly_rate_cents,
+    overtime_daily_minutes, overtime_weekly_minutes, overtime_percent, break_minutes)
+VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+insertImported:
+INSERT INTO time_entry (id, account_id, start_at, end_at, note, created_at, updated_at, deleted_at, pending_sync,
+    client_id, project_id, task_id, rate_id, hourly_rate_cents,
+    overtime_daily_minutes, overtime_weekly_minutes, overtime_percent, break_minutes,
+    billing_status, invoice_id, locked_amount_cents, import_key)
+VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 updateEnd:
 UPDATE time_entry
@@ -64,9 +101,11 @@ WHERE id = :id;
 
 updateDetails:
 UPDATE time_entry
-SET start_at = :startAt, end_at = :endAt, note = :note,
+SET start_at = :startAt, end_at = :endAt, note = :note, break_minutes = :breakMinutes,
     client_id = :clientId, project_id = :projectId, task_id = :taskId,
     rate_id = :rateId, hourly_rate_cents = :hourlyRateCents,
+    overtime_daily_minutes = :overtimeDailyMinutes, overtime_weekly_minutes = :overtimeWeeklyMinutes,
+    overtime_percent = :overtimePercent,
     updated_at = :updatedAt, pending_sync = 1
 WHERE id = :id;
 
@@ -74,6 +113,8 @@ updateWork:
 UPDATE time_entry
 SET client_id = :clientId, project_id = :projectId, task_id = :taskId,
     rate_id = :rateId, hourly_rate_cents = :hourlyRateCents,
+    overtime_daily_minutes = :overtimeDailyMinutes, overtime_weekly_minutes = :overtimeWeeklyMinutes,
+    overtime_percent = :overtimePercent,
     updated_at = :updatedAt, pending_sync = 1
 WHERE id = :id;
 
@@ -81,6 +122,33 @@ updateBillingStatus:
 UPDATE time_entry
 SET billing_status = :status, updated_at = :updatedAt, pending_sync = 1
 WHERE id IN :ids AND deleted_at IS NULL;
+
+updateLockedAmount:
+UPDATE time_entry
+SET locked_amount_cents = :lockedAmountCents, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
+
+updateInvoice:
+UPDATE time_entry
+SET invoice_id = :invoiceId, updated_at = :updatedAt, pending_sync = 1
+WHERE id IN :ids AND deleted_at IS NULL;
+
+clearInvoice:
+UPDATE time_entry
+SET invoice_id = NULL, updated_at = :updatedAt, pending_sync = 1
+WHERE invoice_id = :invoiceId;
+
+-- Applies a changed rate to existing work. Paid entries are never touched.
+applyRate:
+UPDATE time_entry
+SET hourly_rate_cents = :hourlyRateCents,
+    overtime_daily_minutes = :overtimeDailyMinutes, overtime_weekly_minutes = :overtimeWeeklyMinutes,
+    overtime_percent = :overtimePercent,
+    updated_at = :updatedAt, pending_sync = 1
+WHERE rate_id = :rateId AND billing_status != 'paid' AND deleted_at IS NULL;
+
+countForRate:
+SELECT count(*) FROM time_entry WHERE rate_id = :rateId AND billing_status != 'paid' AND deleted_at IS NULL;
 
 softDelete:
 UPDATE time_entry

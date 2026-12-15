@@ -34,6 +34,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.height
+import com.timewatch.app.ui.runAction
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,8 +107,9 @@ private fun ReportPeriod.dates(periods: Periods, today: LocalDate): Pair<LocalDa
 
 private const val ALL = "all"
 
+/** Make a new invoice: pick a period, client and status, preview it, then save it to the history. */
 @Composable
-fun ReportsScreen() {
+fun InvoiceBuilder(onBack: () -> Unit) {
     val vm = appViewModel { EntriesViewModel(it) }
     val context = LocalContext.current
     val container = (context.applicationContext as TimewatchApp).container
@@ -115,27 +124,39 @@ fun ReportsScreen() {
     var customFrom by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(periods.monthStart(today)) }
     var customTo by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(today) }
     var clientId by rememberSaveable { mutableStateOf<String?>(null) }
-    var status by rememberSaveable { mutableStateOf(ALL) }
+    // New invoices are normally for work not invoiced yet.
+    var status by rememberSaveable { mutableStateOf(BillingStatus.Unbilled.name) }
+    var number by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(Unit) { if (number.isEmpty()) number = container.invoices.suggestNumber(container.accountId) }
+    var confirmCreate by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    BackHandler(onBack = onBack)
     var showAmounts by rememberSaveable { mutableStateOf(true) }
     var showNotes by rememberSaveable { mutableStateOf(true) }
     var pickRange by remember { mutableStateOf(false) }
-    var markAs by remember { mutableStateOf<BillingStatus?>(null) }
 
     val (from, to) = if (period == ReportPeriod.Custom) customFrom to customTo else period.dates(periods, today)
     // From the start of the week so weekly overtime is counted correctly.
     val range = remember(from, to, periods) { periods.dates(periods.weekStart(from), to.plus(1, DateTimeUnit.DAY)) }
     val entries by remember(range) { vm.observe(range) }.collectAsStateWithLifecycle(emptyList())
     val clientName = catalog.client(clientId)?.name
-    val report = remember(entries, from, to, now, catalog, clientId, status, periods) {
+    val report = remember(entries, from, to, now, catalog, clientId, status, periods, number) {
         val sheet = vm.timesheet(entries, now, catalog)
         ReportBuilder.build(sheet, from, to, catalog, clientName) { e ->
             (clientId == null || e.work.clientId == clientId) && (status == ALL || e.billingStatus.name == status)
-        }
+        }.copy(invoiceNumber = number.trim().ifEmpty { null })
     }
+    // Running entries aren't finished, so they never go on an invoice.
+    val invoiceIds = report.rows.filter { it.end != null }.map { it.entryId }
     val options = ExportOptions(showAmounts = showAmounts, showNotes = showNotes)
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Reports & invoices", style = MaterialTheme.typography.headlineSmall) }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to invoices") }
+                Text("New invoice", style = MaterialTheme.typography.headlineSmall)
+            }
+        }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ReportPeriod.entries) { p ->
@@ -202,16 +223,20 @@ fun ReportsScreen() {
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(BillingStatus.Invoiced, BillingStatus.Paid).forEach { s ->
-                    Button(
-                        onClick = { markAs = s },
-                        enabled = report.rows.any { it.billingStatus != s && it.end != null },
-                        shape = MaterialTheme.shapes.small,
-                        colors = ButtonDefaults.buttonColors(containerColor = s.color(), contentColor = Color.Black),
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Mark ${s.label.lowercase()}") }
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    number, { number = it },
+                    label = { Text("Invoice number") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = { confirmCreate = true },
+                    enabled = invoiceIds.isNotEmpty() && number.isNotBlank(),
+                    shape = MaterialTheme.shapes.small,
+                    colors = ButtonDefaults.buttonColors(containerColor = BillingStatus.Invoiced.color(), contentColor = Color.Black),
+                    modifier = Modifier.height(56.dp),
+                ) { Text("Create invoice") }
             }
         }
         item { Text("Preview", style = MaterialTheme.typography.titleMedium) }
@@ -241,20 +266,34 @@ fun ReportsScreen() {
         )
     }
 
-    markAs?.let { target ->
-        // Running entries aren't finished, so they are never marked.
-        val ids = report.rows.filter { it.billingStatus != target && it.end != null }.map { it.entryId }
+    if (confirmCreate) {
         AlertDialog(
-            onDismissRequest = { markAs = null },
-            title = { Text("Mark ${ids.size} ${if (ids.size == 1) "entry" else "entries"} ${target.label.lowercase()}?") },
-            text = { Text("Every finished entry in this report (${Fmt.date(from)} – ${Fmt.date(to)}${clientName?.let { ", $it" }.orEmpty()}) will be marked ${target.label.lowercase()}. You can change an entry back in its editor.") },
+            onDismissRequest = { confirmCreate = false },
+            title = { Text("Create invoice ${number.trim()}?") },
+            text = {
+                Text(
+                    "${invoiceIds.size} ${if (invoiceIds.size == 1) "entry" else "entries"} (${Fmt.date(from)} – ${Fmt.date(to)}${clientName?.let { ", $it" }.orEmpty()}) " +
+                        "will be saved on this invoice and marked invoiced. Paid entries stay paid. You can share the PDF from the invoice list.",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.setBillingStatus(ids, target)
-                    markAs = null
-                }) { Text("Mark ${target.label.lowercase()}") }
+                    confirmCreate = false
+                    scope.launch {
+                        val ok = container.runAction {
+                            container.invoices.create(
+                                container.accountId, clientId, number, today, from, to, invoiceIds,
+                                report.total, report.totalAmountCents, showAmounts, showNotes,
+                            )
+                        }
+                        if (ok) {
+                            container.showMessage("Invoice ${number.trim()} created")
+                            onBack()
+                        }
+                    }
+                }) { Text("Create") }
             },
-            dismissButton = { TextButton(onClick = { markAs = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmCreate = false }) { Text("Cancel") } },
         )
     }
 }
@@ -296,7 +335,7 @@ private fun OptionRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 
 /** Renders the PDF exactly as it will be exported. Re-renders only when the report or options change. */
 @Composable
-private fun PdfPreview(report: TimeReport, currency: String, options: ExportOptions) {
+fun PdfPreview(report: TimeReport, currency: String, options: ExportOptions) {
     val context = LocalContext.current
     var preview by remember { mutableStateOf<PdfPreviewPages?>(null) }
     var failed by remember { mutableStateOf(false) }

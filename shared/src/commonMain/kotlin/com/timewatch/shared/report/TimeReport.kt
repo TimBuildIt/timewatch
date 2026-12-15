@@ -48,6 +48,8 @@ data class TimeReport(
     val overtime: Duration,
     /** Null when no entry in the report has a rate. */
     val totalAmountCents: Long?,
+    /** Set when the report is an invoice; shown in its heading. */
+    val invoiceNumber: String? = null,
 ) {
     val daysWorked: Int get() = days.count { it.worked > Duration.ZERO }
 }

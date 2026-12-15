@@ -3,6 +3,7 @@ package com.timewatch.app.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.timewatch.app.AppContainer
+import com.timewatch.shared.data.BulkEdit
 import com.timewatch.shared.data.TimeTrackingException
 import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.Catalog
@@ -34,36 +35,51 @@ class EntriesViewModel(private val container: AppContainer) : ViewModel() {
         note: String,
         work: WorkSelection,
         status: BillingStatus,
+        breakMinutes: Int,
         onSaved: () -> Unit,
     ) {
         viewModelScope.launch {
             val ok = container.runAction {
                 if (existingId == null) {
-                    val id = repo.addEntry(accountId, start, end ?: throw TimeTrackingException("Please enter an end time."), note, work)
-                    if (status != BillingStatus.Unbilled) repo.setBillingStatus(listOf(id), status)
+                    repo.addEntry(accountId, start, end ?: throw TimeTrackingException("Please enter an end time."), note, work, breakMinutes, status)
                 } else {
-                    repo.updateEntry(existingId, start, end, note, work, status)
+                    repo.updateEntry(existingId, start, end, note, work, status, breakMinutes)
                 }
             }
             if (ok) onSaved()
         }
     }
 
-    /** Mark entries (e.g. everything on an invoice) as invoiced or paid. */
-    fun setBillingStatus(ids: Collection<String>, status: BillingStatus) {
+    /** Mark entries as not invoiced, invoiced or paid. */
+    fun setBillingStatus(ids: Collection<String>, status: BillingStatus, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             if (container.runAction { repo.setBillingStatus(ids, status) }) {
-                container.showMessage("${ids.size} ${if (ids.size == 1) "entry" else "entries"} marked ${status.label.lowercase()}")
+                container.showMessage("${plural(ids.size)} marked ${status.label.lowercase()}")
+                onDone()
             }
         }
     }
 
-    fun delete(id: String, onDeleted: () -> Unit) {
+    /** Change several entries; fields left unchanged in [edit] stay as they are on each entry. */
+    fun bulkEdit(ids: Collection<String>, edit: BulkEdit, onDone: () -> Unit = {}) {
         viewModelScope.launch {
-            if (container.runAction { repo.deleteEntry(id) }) {
-                container.showMessage("Entry deleted")
+            if (container.runAction { repo.bulkEdit(ids, edit) }) {
+                container.showMessage("${plural(ids.size)} changed")
+                onDone()
+            }
+        }
+    }
+
+    fun delete(id: String, onDeleted: () -> Unit) = deleteAll(listOf(id), onDeleted)
+
+    fun deleteAll(ids: Collection<String>, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
+            if (container.runAction { repo.deleteEntries(ids) }) {
+                container.showMessage("${plural(ids.size)} deleted")
                 onDeleted()
             }
         }
     }
+
+    private fun plural(n: Int) = if (n == 1) "1 entry" else "$n entries"
 }

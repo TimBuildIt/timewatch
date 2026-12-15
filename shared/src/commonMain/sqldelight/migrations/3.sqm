@@ -1,0 +1,40 @@
+-- Schema v3 -> v4 (app 0.4.0): manual break time, invoice history, rate/overtime snapshots, locked paid amounts.
+-- Additive only. Existing entries get their rate's current overtime rule copied onto them, so changing a
+-- rate later no longer changes past work unless the user asks for it.
+
+CREATE TABLE invoice (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES server_account(id),
+    client_id TEXT REFERENCES client(id),
+    number TEXT NOT NULL,
+    issued_on TEXT NOT NULL,
+    period_from TEXT,
+    period_to TEXT,
+    worked_minutes INTEGER NOT NULL DEFAULT 0,
+    total_cents INTEGER,
+    status TEXT NOT NULL DEFAULT 'invoiced' CHECK (status IN ('invoiced', 'paid')),
+    show_amounts INTEGER NOT NULL DEFAULT 1,
+    show_notes INTEGER NOT NULL DEFAULT 1,
+    note TEXT NOT NULL DEFAULT '',
+    import_key TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX invoice_account ON invoice(account_id, issued_on);
+
+ALTER TABLE time_entry ADD COLUMN break_minutes INTEGER NOT NULL DEFAULT 0 CHECK (break_minutes >= 0);
+ALTER TABLE time_entry ADD COLUMN invoice_id TEXT REFERENCES invoice(id);
+ALTER TABLE time_entry ADD COLUMN overtime_daily_minutes INTEGER;
+ALTER TABLE time_entry ADD COLUMN overtime_weekly_minutes INTEGER;
+ALTER TABLE time_entry ADD COLUMN overtime_percent INTEGER;
+ALTER TABLE time_entry ADD COLUMN locked_amount_cents INTEGER;
+ALTER TABLE time_entry ADD COLUMN import_key TEXT;
+
+UPDATE time_entry SET
+    overtime_daily_minutes = (SELECT rate.overtime_daily_minutes FROM rate WHERE rate.id = time_entry.rate_id),
+    overtime_weekly_minutes = (SELECT rate.overtime_weekly_minutes FROM rate WHERE rate.id = time_entry.rate_id),
+    overtime_percent = (SELECT rate.overtime_percent FROM rate WHERE rate.id = time_entry.rate_id)
+WHERE rate_id IS NOT NULL;

@@ -1,14 +1,14 @@
 package com.timewatch.app.ui.components
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,13 +26,16 @@ fun FilterMenuChip(
     allLabel: String? = "All",
 ) {
     var open by remember { mutableStateOf(false) }
+    val choices: List<String?> = (if (allLabel != null) listOf<String?>(null) else emptyList()) + options.map { it.id }
+    val index = choices.indexOf(selectedId).coerceAtLeast(0)
     val selected = options.firstOrNull { it.id == selectedId }
     Box {
         FilterChip(
             selected = selected != null && allLabel != null,
             onClick = { open = true },
+            modifier = Modifier.swipeAdjust(index, 40.dp, { i, n -> (i + n).coerceIn(0, choices.lastIndex) }) { i -> onSelect(choices[i]) },
             label = { Text(if (selected != null) "$title: ${selected.label}" else title, maxLines = 1) },
-            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
+            trailingIcon = { ExpandArrow(open, Modifier.size(18.dp)) },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (allLabel != null) {
@@ -62,7 +65,7 @@ fun MultiFilterChip(
             selected = selected.isNotEmpty(),
             onClick = { open = true },
             label = { Text(title, maxLines = 1) },
-            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
+            trailingIcon = { ExpandArrow(open, Modifier.size(18.dp)) },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (options.isEmpty()) {

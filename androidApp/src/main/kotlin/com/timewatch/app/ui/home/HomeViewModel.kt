@@ -35,6 +35,8 @@ import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Duration
 
+data class ClientGroup(val clientId: String?, val worked: Duration, val amountCents: Long?, val items: List<EntryItem>)
+
 data class HomeUiState(
     val loaded: Boolean = false,
     val timeZone: TimeZone = TimeZone.currentSystemDefault(),
@@ -46,6 +48,8 @@ data class HomeUiState(
     val week: Duration = Duration.ZERO,
     val year: Duration = Duration.ZERO,
     val todayEntries: List<EntryItem> = emptyList(),
+    /** Today's entries grouped by client (no client last), with each client's total for today. */
+    val todayGroups: List<ClientGroup> = emptyList(),
     /** Client/project/task/rate shown in the selectors: the running entry's, or what the next punch-in will use. */
     val work: WorkSelection = WorkSelection.NONE,
 )
@@ -92,6 +96,15 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             week = sheet.worked(weekStart, weekStart.plus(1, DateTimeUnit.WEEK)),
             year = sheet.worked(LocalDate(date.year, 1, 1), LocalDate(date.year + 1, 1, 1)),
             todayEntries = sheet.entries(date, tomorrow).sortedByDescending { it.start }.map { EntryItem.of(it, sheet) },
+            todayGroups = sheet.entries(date, tomorrow).groupBy { it.work.clientId }.map { (clientId, list) ->
+                val mine = { e: TimeEntry -> e.work.clientId == clientId }
+                ClientGroup(
+                    clientId,
+                    sheet.worked(date, tomorrow, mine),
+                    sheet.amount(date, tomorrow, mine),
+                    list.sortedByDescending { it.start }.map { EntryItem.of(it, sheet) },
+                )
+            }.sortedWith(compareBy<ClientGroup> { it.clientId == null }.thenBy { catalog.client(it.clientId)?.name?.lowercase() }),
             work = running?.work ?: saved,
         )
     }

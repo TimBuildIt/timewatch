@@ -1,7 +1,8 @@
 package com.timewatch.app.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -11,6 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Coffee
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,7 +31,6 @@ import com.timewatch.app.ui.theme.StatusColors
 import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.money.formatMoney
-import com.timewatch.shared.time.formatHm
 import com.timewatch.shared.time.formatHoursMinutes
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -41,12 +45,13 @@ fun BillingStatus.color(): Color = when (this) {
 /**
  * One record:
  * ```
- * ▌ 07:05 – 19:45                    12h 33m
+ * ▌ 07:05 – 19:45           ☕ 1h 03m   12h 33m
  * ▌ Client   Project · Task             $123
  * ▌ note
  * ```
  * The bar on the left shows billing status: red not invoiced, yellow invoiced, green paid.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EntryRow(
     item: EntryItem,
@@ -55,6 +60,8 @@ fun EntryRow(
     currency: String,
     showDate: Boolean = false,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    selected: Boolean = false,
 ) {
     val entry = item.entry
     val startDate = entry.start.toLocalDateTime(timeZone).date
@@ -68,17 +75,18 @@ fun EntryRow(
     }
     val client = catalog.client(entry.work.clientId)?.name
     val project = listOfNotNull(catalog.project(entry.work.projectId)?.name, catalog.task(entry.work.taskId)?.name).joinToString(" · ")
-    val note = buildList {
-        if (entry.note.isNotBlank()) add(entry.note)
-        if (item.breaks > Duration.ZERO) add("Break ${item.breaks.formatHm()}")
-    }.joinToString(" · ")
+    val note = entry.note.trim()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
     Row(
         Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            .then(if (selected) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)) else Modifier)
+            .then(
+                if (onClick != null || onLongClick != null) Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick)
+                else Modifier,
+            ),
     ) {
         Box(Modifier.width(5.dp).fillMaxHeight().background(entry.billingStatus.color()))
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
@@ -91,6 +99,20 @@ fun EntryRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (item.breaks > Duration.ZERO) {
+                    Icon(
+                        Icons.Filled.Coffee,
+                        contentDescription = "Break",
+                        tint = muted.copy(alpha = 0.8f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        item.breaks.formatHoursMinutes(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = muted.copy(alpha = 0.8f),
+                        modifier = Modifier.padding(start = 2.dp, end = 12.dp),
+                    )
+                }
                 Text(item.worked.formatHoursMinutes(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
             if (client != null || project.isNotEmpty() || item.amountCents != null) {

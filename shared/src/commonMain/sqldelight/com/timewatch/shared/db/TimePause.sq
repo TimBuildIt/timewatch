@@ -41,3 +41,18 @@ softDeleteForEntry:
 UPDATE time_pause
 SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1
 WHERE entry_id = :entryId AND deleted_at IS NULL;
+
+softDeleteById:
+UPDATE time_pause
+SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1
+WHERE id = :id;
+
+insertClosed:
+INSERT INTO time_pause (id, entry_id, start_at, end_at, created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, ?, ?, ?, NULL, 1);
+
+selectForInvoice:
+SELECT time_pause.* FROM time_pause
+JOIN time_entry ON time_entry.id = time_pause.entry_id
+WHERE time_entry.invoice_id = ? AND time_entry.deleted_at IS NULL AND time_pause.deleted_at IS NULL
+ORDER BY time_pause.start_at;
