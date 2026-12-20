@@ -1,3 +1,6 @@
+## 1.0.1
+- Clients tab: the small arrow under a name points down while that row's details are open; the arrow at the end of the row points down while its projects or tasks are showing. Tasks get the small arrow too
+
 ## 1.0.0
 - Timewatch 1.0: offline time tracking with clients, projects, tasks and rates, a calendar of your hours, statistics and invoices, all kept on your phone
 - Picking a date range on the calendar folds that range's phone calendar events under a "Calendar · N events" heading; tap it to open them (a single day still shows them)

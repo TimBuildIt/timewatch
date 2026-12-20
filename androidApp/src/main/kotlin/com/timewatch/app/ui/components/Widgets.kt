@@ -155,10 +155,16 @@ fun BarChart(bars: List<Bar>, modifier: Modifier = Modifier, chartHeight: Int = 
 
 /** Dropdown / tree arrow: points right while closed, down while open. */
 @Composable
-fun ExpandArrow(expanded: Boolean, modifier: Modifier = Modifier, contentDescription: String? = null) {
+fun ExpandArrow(
+    expanded: Boolean,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null,
+    tint: androidx.compose.ui.graphics.Color = androidx.compose.material3.LocalContentColor.current,
+) {
     Icon(
         if (expanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
         contentDescription = contentDescription,
+        tint = tint,
         modifier = modifier,
     )
 }

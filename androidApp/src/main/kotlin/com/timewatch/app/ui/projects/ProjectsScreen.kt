@@ -324,7 +324,7 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
                     val c = line.client
                     val st = stats.byClient[c.id] ?: ItemStats.EMPTY
                     TreeRow(
-                        0, c.name, "${count(line.projects, "project")}  ${count(st.invoices, "invoice")}", line.open, st, currency,
+                        0, c.name, "${count(line.projects, "project")}  ${count(st.invoices, "invoice")}", line.open, st, currency, detailsOpen = c.id in details,
                         selected = sel.has(line.key), archived = c.archived,
                         onLongClick = { sel.longPress(line.key) },
                         onTap = tapOf(line.key, { toggleDetails(c.id) }, { toggle(c.id) }),
@@ -334,7 +334,7 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
                     val p = line.project
                     val st = stats.byProject[p.id] ?: ItemStats.EMPTY
                     TreeRow(
-                        line.level, p.name, "${count(line.tasks, "task")}  ${count(st.invoices, "invoice")}", line.open, st, currency,
+                        line.level, p.name, "${count(line.tasks, "task")}  ${count(st.invoices, "invoice")}", line.open, st, currency, detailsOpen = p.id in details,
                         selected = sel.has(line.key), archived = p.archived,
                         onLongClick = { sel.longPress(line.key) },
                         onTap = tapOf(line.key, { toggleDetails(p.id) }, { toggle(p.id) }),
@@ -344,7 +344,7 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
                     val t = line.task
                     val st = stats.byTask[t.id] ?: ItemStats.EMPTY
                     TreeRow(
-                        line.level, t.name, count(st.invoices, "invoice"), null, st, currency,
+                        line.level, t.name, count(st.invoices, "invoice"), null, st, currency, detailsOpen = t.id in details,
                         selected = sel.has(line.key), archived = t.archived,
                         onLongClick = { sel.longPress(line.key) },
                         onTap = tapOf(line.key, { toggleDetails(t.id) }, { toggleDetails(t.id) }),
@@ -437,6 +437,8 @@ private fun TreeRow(
     expanded: Boolean?,
     stats: ItemStats?,
     currency: String,
+    /** Whether the row's details (the left side's tap) are showing: the small arrow under the name follows this. */
+    detailsOpen: Boolean? = expanded,
     /** Picked in the multi-select (highlighted). */
     selected: Boolean = false,
     archived: Boolean = false,
@@ -472,13 +474,13 @@ private fun TreeRow(
                         sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (expanded != null) {
-                        // As tall as the text beside it; points down while open.
-                        Icon(
-                            if (expanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = if (expanded) "Open" else "Closed",
+                    if (detailsOpen != null) {
+                        // As tall as the text beside it; points down while the details are showing.
+                        com.timewatch.app.ui.components.ExpandArrow(
+                            detailsOpen,
+                            Modifier.padding(start = 4.dp).size(16.dp),
+                            contentDescription = if (detailsOpen) "Details shown" else "Details hidden",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 4.dp).size(16.dp),
                         )
                     }
                 }
@@ -487,11 +489,7 @@ private fun TreeRow(
             if (expanded != null) {
                 // The big arrow at the end, as before; the right side of the line opens it.
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    Icon(
-                        if (expanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    com.timewatch.app.ui.components.ExpandArrow(expanded, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
                 Spacer(Modifier.width(if (stats != null) 12.dp else 48.dp))

@@ -678,11 +678,11 @@ fun RecordsScreen() {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         // The same arrow as the Clients tree: right while folded, down while open.
-                        Icon(
-                            if (eventsOpen) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        com.timewatch.app.ui.components.ExpandArrow(
+                            eventsOpen,
+                            Modifier.padding(start = 4.dp).size(16.dp),
                             contentDescription = if (eventsOpen) "Hide calendar events" else "Show calendar events",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 4.dp).size(16.dp),
                         )
                     }
                 }

@@ -165,7 +165,7 @@ Every list of items (clients, rates, invoices, entries, …) follows the same la
 - **Exceptions:** Home has no search bar. On the calendar tab the search bar would sit above the calendar, so a search icon beside the Sort chip opens it instead.
 - **Selection:** a long press starts selecting. Then tapping the left side of a row picks or unpicks that row, and the right side picks every row from the last one tapped to this one. A bar at the top shows the count, Select all and the list's actions. When time entries are selected, that bar also has an Invoice button.
 - **Adding:** the square + button at the bottom right (FAB). It wears the Santa hat at Christmas.
-- **Trees** (clients › projects › tasks): a small arrow sits right after the row's counts text, under its name, and turns when the row is open. Tapping the left side of a row opens its details, and the right side opens its children.
+- **Trees** (clients › projects › tasks): a small arrow sits right after the row's counts text, under its name, and points down while the row's details are showing; the arrow at the end of the row points down while its children are showing. Tapping the left side of a row opens its details, and the right side opens its children.
 - **Tabs:** wherever a page has tabs across the top, swiping sideways also moves between them.
 - **Swipeable totals:** summary boxes for a period (Statistics, Home's Today / This week / This year) can be swiped sideways to step through periods.
 - **Fast scroll:** a long list shows a slider at its right edge while it scrolls. Holding it makes it bigger and shows a popup of where the top of the view is, following the list's sort (a date when sorted by date, a name, an amount); dragging it jumps through the list.
