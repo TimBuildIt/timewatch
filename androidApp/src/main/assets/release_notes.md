@@ -1,3 +1,8 @@
+## 1.0.0
+- Timewatch 1.0: offline time tracking with clients, projects, tasks and rates, a calendar of your hours, statistics and invoices, all kept on your phone
+- Picking a date range on the calendar folds that range's phone calendar events under a "Calendar · N events" heading; tap it to open them (a single day still shows them)
+- Christmas: the snow on the tab bar and the hats builds up more slowly (about 20 minutes) and no longer flickers while it's thin
+
 ## 1.0.0-rc5
 - Calendar events that last several days show as one continuous bar across their days
 - The calendar slides smoothly after you let go even when the phone has animations turned off

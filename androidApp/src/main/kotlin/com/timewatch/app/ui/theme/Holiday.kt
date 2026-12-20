@@ -131,9 +131,9 @@ fun SantaHat(modifier: Modifier = Modifier, width: androidx.compose.ui.unit.Dp =
         drawCircle(fur, radius = w * 0.12f, center = Offset(w * 0.88f, h * 0.48f))
         // Snow settled on the top of the hat, building up with the drift on the tab bar.
         val snow = SnowPile.depth
-        if (snow > 0.02f) {
+        if (h * 0.08f * snow >= 1.5f) {
             // A small mound on the crown only, not the whole slope.
-            val thick = h * 0.08f * snow
+            val thick = kotlin.math.round(h * 0.08f * snow)
             val cap = Path().apply {
                 moveTo(w * 0.42f, h * 0.08f)
                 cubicTo(w * 0.48f, h * 0.04f, w * 0.56f, h * 0.035f, w * 0.62f, h * 0.06f)
@@ -183,12 +183,19 @@ val MangerIcon: ImageVector by lazy {
  * nothing once the app is cleared from the recent apps.
  */
 object SnowPile {
-    private const val FILL_SECONDS = 600f
+    private const val FILL_SECONDS = 1200f
+    // It grows in 100 small steps rather than a little every frame: redrawing the pile at a slightly different
+    // fraction of a pixel each frame made its edges shimmer while it was thin.
+    private const val STEPS = 100
+    private var raw = 0f
     private val state = androidx.compose.runtime.mutableFloatStateOf(0f)
     /** Read it while drawing, so only the drawing repeats as it grows. */
     val depth: Float get() = state.floatValue
     fun add(seconds: Float) {
-        if (state.floatValue < 1f) state.floatValue = (state.floatValue + seconds / FILL_SECONDS).coerceAtMost(1f)
+        if (raw >= 1f) return
+        raw = (raw + seconds / FILL_SECONDS).coerceAtMost(1f)
+        val stepped = kotlin.math.floor(raw * STEPS) / STEPS
+        if (stepped != state.floatValue) state.floatValue = stepped
     }
 }
 
@@ -243,8 +250,9 @@ fun SnowDrift(modifier: Modifier = Modifier) {
     val color = if (androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFF2F5F8) else Color(0xFFDCE6F0)
     Canvas(modifier.fillMaxWidth().height(10.dp)) {
         val w = size.width
-        val h = size.height * SnowPile.depth
-        if (h < 0.3f) return@Canvas
+        // Whole pixels only, so a thin drift has crisp edges.
+        val h = kotlin.math.round(size.height * SnowPile.depth)
+        if (h < 2f) return@Canvas
         // Gentle humps of different sizes, fixed so the drift doesn't move.
         val humps = listOf(0.00f to 0.55f, 0.11f to 0.85f, 0.24f to 0.45f, 0.37f to 1.00f, 0.52f to 0.60f, 0.64f to 0.90f, 0.78f to 0.50f, 0.90f to 0.80f, 1.00f to 0.55f)
         val path = Path().apply {

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Spacer
@@ -317,6 +318,8 @@ fun RecordsScreen() {
         )
     }
     var calendarsMenu by remember { mutableStateOf(false) }
+    // The selected days' events start open for one day and folded for a range.
+    var eventsOpen by remember(selection) { mutableStateOf(selection == null || selection.start == selection.endInclusive) }
     // The first visit to the calendar opens the menu once, offering to show phone calendar events.
     LaunchedEffect(Unit) {
         val store = (appContext as com.timewatch.app.TimewatchApp).container.settings
@@ -661,17 +664,30 @@ fun RecordsScreen() {
                 }
             }
             // The selected days' phone calendar events, in full (the calendar only has room for short bars).
+            // A single day shows them; a range starts with them folded away under their heading, since then it's
+            // usually the entries that matter. Tapping the heading opens or folds them.
             if (selectedEvents.isNotEmpty()) {
                 item(key = "events-h") {
-                    Text(
-                        "Calendar",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
+                    Row(
+                        Modifier.fillMaxWidth().clickable { eventsOpen = !eventsOpen }.padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (eventsOpen) "Calendar" else "Calendar · ${selectedEvents.size} ${if (selectedEvents.size == 1) "event" else "events"}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        // The same arrow as the Clients tree: right while folded, down while open.
+                        Icon(
+                            if (eventsOpen) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = if (eventsOpen) "Hide calendar events" else "Show calendar events",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 4.dp).size(16.dp),
+                        )
+                    }
                 }
                 val severalDays = selection != null && selection.start != selection.endInclusive
-                selectedEvents.forEach { ev ->
+                if (eventsOpen) selectedEvents.forEach { ev ->
                     item(key = "ev-${ev.id}-${ev.begin.toEpochMilliseconds()}") {
                         PhoneEventRow(ev, phoneCalendars.firstOrNull { it.id == ev.calendarId }?.name, severalDays, periods.timeZone)
                     }
