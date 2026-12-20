@@ -66,7 +66,7 @@ import com.timewatch.app.ui.LocalDateSaver
 import com.timewatch.app.ui.appViewModel
 import com.timewatch.app.ui.components.DateRangeDialog
 import com.timewatch.app.ui.components.EditTarget
-import com.timewatch.app.ui.components.swipePages
+import kotlinx.coroutines.launch
 import com.timewatch.app.ui.components.EntryEditor
 import com.timewatch.app.ui.components.EntryRow
 import com.timewatch.app.ui.components.FilterMenuChip
@@ -143,9 +143,22 @@ fun RecordsScreen() {
         CalendarMode.Month -> periods.monthStart(anchor).let { it to it.plus(1, DateTimeUnit.MONTH) }
         CalendarMode.Year -> LocalDate(anchor.year, 1, 1) to LocalDate(anchor.year + 1, 1, 1)
     }
+    fun shifted(a: LocalDate, n: Int): LocalDate = when (mode) {
+        CalendarMode.Week -> a.plus(n, DateTimeUnit.WEEK)
+        CalendarMode.Month -> a.plus(n, DateTimeUnit.MONTH)
+        CalendarMode.Year -> a.plus(n, DateTimeUnit.YEAR)
+    }
+    fun periodStart(a: LocalDate): LocalDate = when (mode) {
+        CalendarMode.Week -> periods.weekStart(a)
+        CalendarMode.Month -> periods.monthStart(a)
+        CalendarMode.Year -> LocalDate(a.year, 1, 1)
+    }
+    // The periods either side are loaded too, so they are already filled in as they slide into view.
+    val prevFrom = periodStart(shifted(anchor, -1))
+    val nextTo = periodStart(shifted(anchor, 2))
     // Load from the start of the week so weekly overtime is counted correctly.
-    val loadFrom = periods.weekStart(minOf(visibleFrom, selection?.start ?: visibleFrom))
-    val loadTo = maxOf(visibleTo, selection?.endInclusive?.plus(1, DateTimeUnit.DAY) ?: visibleTo)
+    val loadFrom = periods.weekStart(minOf(prevFrom, selection?.start ?: prevFrom))
+    val loadTo = maxOf(nextTo, selection?.endInclusive?.plus(1, DateTimeUnit.DAY) ?: visibleTo)
     val loadRange = remember(loadFrom, loadTo, periods, showAll) { if (showAll) ALL_TIME else periods.dates(loadFrom, loadTo) }
     val entries by remember(loadRange) { vm.observe(loadRange) }.collectAsStateWithLifecycle(emptyList())
     val sheet = remember(entries, now, catalog, periods) { vm.timesheet(entries, now, catalog) }
@@ -228,13 +241,21 @@ fun RecordsScreen() {
         }
     }
 
-    fun shift(forward: Boolean) {
-        val n = if (forward) 1 else -1
-        anchor = when (mode) {
-            CalendarMode.Week -> anchor.plus(n, DateTimeUnit.WEEK)
-            CalendarMode.Month -> anchor.plus(n, DateTimeUnit.MONTH)
-            CalendarMode.Year -> anchor.plus(n, DateTimeUnit.YEAR)
+    // The calendar is a pager: the neighbouring periods sit either side and slide in with the finger.
+    // It always rests on CENTER; once a swipe settles elsewhere, the anchor moves and it recenters
+    // (the page shown is the same, so nothing jumps).
+    val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = CAL_CENTER) { CAL_PAGES }
+    val pagerScope = androidx.compose.runtime.rememberCoroutineScope()
+    LaunchedEffect(pager) {
+        androidx.compose.runtime.snapshotFlow { pager.settledPage }.collect { p ->
+            if (p != CAL_CENTER) {
+                anchor = shifted(anchor, p - CAL_CENTER)
+                pager.scrollToPage(CAL_CENTER)
+            }
         }
+    }
+    fun shift(forward: Boolean) {
+        pagerScope.launch { pager.animateScrollToPage(CAL_CENTER + if (forward) 1 else -1) }
     }
 
     // By client: colored by the visible period's clients, largest first.
@@ -406,13 +427,9 @@ fun RecordsScreen() {
             item {
                 Column {
                 // Follows the finger and slides to the next week / month / year.
-                com.timewatch.app.ui.components.SlidingPages(
-                    page = mode to visibleFrom,
-                    compare = { new, old -> if (new.first != old.first) 0 else new.second.compareTo(old.second) },
-                    onPrevious = { shift(false) },
-                    onNext = { shift(true) },
-                ) { (pageMode, pageFrom) ->
-                when (pageMode) {
+                androidx.compose.foundation.pager.HorizontalPager(pager, beyondViewportPageCount = 1, verticalAlignment = Alignment.Top) { page ->
+                val pageFrom = periodStart(shifted(anchor, page - CAL_CENTER))
+                when (mode) {
                     CalendarMode.Week -> WeekCalendar(pageFrom, days)
                     CalendarMode.Month -> MonthCalendar(pageFrom, days)
                     CalendarMode.Year -> YearCalendar(pageFrom.year, days) { month ->
@@ -651,3 +668,6 @@ private class LockedAction(val title: String, val allIds: List<String>, val unlo
 private fun rangeLabel(range: ClosedRange<LocalDate>): String =
     if (range.start == range.endInclusive) Fmt.dayShort(range.start)
     else "${Fmt.monthDay(range.start)} – ${Fmt.monthDay(range.endInclusive)}"
+
+private const val CAL_PAGES = 10_001
+private const val CAL_CENTER = 5_000

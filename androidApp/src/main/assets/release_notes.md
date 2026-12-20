@@ -1,3 +1,9 @@
+## 1.0.0-rc2
+- Calendar: the next or previous week, month or year is already there beside the current one and slides in with your finger
+- Scroll slider: moves evenly (no more jumps near the top) and doesn't show on lists that barely scroll
+- Clients tab: Not archived / Archived moved into a Status menu; Totals start on This year and the button just switches, without lighting up
+- Applying a rate to existing entries: Not invoiced, Invoiced and Paid are three boxes side by side, filled in with their color when picked
+
 ## 1.0.0-rc1
 - First release candidate for 1.0
 - Every long list has a scroll slider at the right edge while you scroll. Hold it and it grows and shows where you are, in the list's sort (a date, a name, an amount); drag it to jump through the list

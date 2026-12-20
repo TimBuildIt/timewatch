@@ -59,28 +59,53 @@ fun FastScroller(state: LazyListState, modifier: Modifier = Modifier, label: (ke
     val info = state.layoutInfo
     val total = info.totalItemsCount
     val visible = info.visibleItemsInfo
-    // Only worth it when the list is a few screens long.
-    if (visible.isEmpty() || total < visible.size * 3) return
+    if (visible.isEmpty()) return
+    // Heights of the lines seen so far (a header can be far taller than a row); unseen ones count as the
+    // average. Positions go by pixels, so the thumb moves evenly however tall each line is.
+    val sizes = remember(state, total) { HashMap<Int, Int>() }
+    visible.forEach { sizes[it.index] = it.size }
+    val average = sizes.values.average().toFloat()
+    fun offsetOf(index: Int): Float {
+        var sum = 0f
+        for (i in 0 until index) sum += sizes[i]?.toFloat() ?: average
+        return sum
+    }
+    val viewport = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
+    val content = offsetOf(total) + info.beforeContentPadding + info.afterContentPadding
+    val scrollable = (content - viewport).coerceAtLeast(1f)
+    // Only worth it when the list is a good bit longer than the screen.
+    if (content < viewport * 1.5f || total <= visible.size + 2) return
     val alpha by animateFloatAsState(if (shown) 1f else 0f, label = "fastScrollAlpha")
     if (!shown && alpha == 0f) return
 
-    val span = (total - visible.size).coerceAtLeast(1)
-    val firstSize = visible.first().size.coerceAtLeast(1)
-    val progress = ((state.firstVisibleItemIndex + state.firstVisibleItemScrollOffset / firstSize.toFloat()) / span).coerceIn(0f, 1f)
+    val progress = ((offsetOf(state.firstVisibleItemIndex) + state.firstVisibleItemScrollOffset) / scrollable).coerceIn(0f, 1f)
     val thumbWidth by animateDpAsState(if (held) 14.dp else 6.dp, label = "thumbWidth")
     val thumbHeight by animateDpAsState(if (held) 64.dp else 48.dp, label = "thumbHeight")
     val density = LocalDensity.current
+    // While held, the thumb sits under the finger.
+    var fingerFraction by remember { mutableStateOf<Float?>(null) }
 
     BoxWithConstraints(modifier.fillMaxHeight().width(160.dp).alpha(alpha)) {
         val trackPx = with(density) { maxHeight.toPx() }
         val thumbPx = with(density) { thumbHeight.toPx() }
-        val thumbY = progress * (trackPx - thumbPx)
-        val latest = rememberUpdatedState(Triple(trackPx, thumbPx, total))
+        val thumbY = ((if (held) fingerFraction else null) ?: progress) * (trackPx - thumbPx)
+        val latest = rememberUpdatedState(Triple(trackPx, thumbPx, scrollable))
 
         fun jumpTo(y: Float) {
-            val (track, thumb, count) = latest.value
+            val (track, thumb, range) = latest.value
             val fraction = ((y - thumb / 2) / (track - thumb).coerceAtLeast(1f)).coerceIn(0f, 1f)
-            scope.launch { state.scrollToItem((fraction * (count - 1)).roundToInt()) }
+            fingerFraction = fraction
+            // The line at that many pixels down, and how far into it.
+            val target = fraction * range
+            var acc = 0f
+            var index = 0
+            while (index < total - 1) {
+                val size = sizes[index]?.toFloat() ?: average
+                if (acc + size > target) break
+                acc += size
+                index++
+            }
+            scope.launch { state.scrollToItem(index, (target - acc).roundToInt().coerceAtLeast(0)) }
         }
 
         // The popup: where the top of the view is, in the list's sort.

@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
@@ -191,22 +195,33 @@ fun ApplyRatePicker(value: com.timewatch.shared.data.ApplyRateTo?, recursive: Bo
     val picked = com.timewatch.shared.model.BillingStatus.entries.filter { value?.statuses?.contains(it.dbValue) == true }
     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
         Text("Apply the rate to existing entries", style = MaterialTheme.typography.titleSmall)
-        // One checkbox per status; each name is written in its status color. None checked: nothing changes.
-        com.timewatch.shared.model.BillingStatus.entries.forEach { status ->
-            val checked = status in picked
-            Row(
-                Modifier.fillMaxWidth().toggleable(checked, role = androidx.compose.ui.semantics.Role.Checkbox) { on ->
-                    onChange(com.timewatch.shared.data.ApplyRateTo.of(if (on) picked + status else picked - status))
-                },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = null)
-                Text(
-                    status.label,
-                    color = status.color(),
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 8.dp),
-                )
+        // Three boxes side by side, one per status, outlined in its color; a picked one is filled in.
+        // None picked: existing entries stay as they are.
+        Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.timewatch.shared.model.BillingStatus.entries.forEach { status ->
+                val checked = status in picked
+                val color = status.color()
+                androidx.compose.foundation.layout.Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .heightIn(min = 48.dp)
+                        .border(2.dp, color)
+                        .background(if (checked) color else androidx.compose.ui.graphics.Color.Transparent)
+                        .toggleable(checked, role = androidx.compose.ui.semantics.Role.Checkbox) { on ->
+                            onChange(com.timewatch.shared.data.ApplyRateTo.of(if (on) picked + status else picked - status))
+                        }
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        status.label,
+                        color = if (checked) androidx.compose.ui.graphics.Color.Black else color,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
             }
         }
         Text(

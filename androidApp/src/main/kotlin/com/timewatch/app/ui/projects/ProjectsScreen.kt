@@ -26,8 +26,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -178,7 +176,7 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
     var showActive by rememberSaveable { mutableStateOf(true) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     // The totals on each line: all time, or this year (plus anything still unpaid from before).
-    var yearToDate by rememberSaveable { mutableStateOf(false) }
+    var yearToDate by rememberSaveable { mutableStateOf(true) }
     val stats = rememberCatalogStats(settingsVm, catalog, yearToDate)
     val sel = rememberListSelection("clients")
     androidx.activity.compose.BackHandler(enabled = sel.active && com.timewatch.app.ui.LocalTabShown.current) { sel.clear() }
@@ -294,10 +292,10 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
         if (tools.shown) item(key = "tools") {
             ListToolsPanel(tools, "Search clients, projects and tasks", filtered, onClear = { sort = TreeSort.Name; showActive = true; showArchived = false }) {
                 FilterMenuChip("Sort", TreeSort.entries.map { PickerOption(it.name, it.label) }, sort.name, { n -> sort = TreeSort.valueOf(n!!) }, allLabel = null)
-                CheckChip("Not archived", showActive) { showActive = it }
-                CheckChip("Archived", showArchived) { showArchived = it }
+                StatusChip(showActive, showArchived, onActive = { showActive = it }, onArchived = { showArchived = it })
+                // Just switches; it isn't a filter, so it never lights up.
                 androidx.compose.material3.FilterChip(
-                    selected = yearToDate,
+                    selected = false,
                     onClick = { yearToDate = !yearToDate },
                     label = { Text(if (yearToDate) "Totals: This year" else "Totals: Lifetime", maxLines = 1) },
                     leadingIcon = { Icon(Icons.Filled.SwapHoriz, contentDescription = null, Modifier.size(18.dp)) },
@@ -995,19 +993,31 @@ private fun <T : Any> NewAmountDialog(
     )
 }
 
-/** A filter chip that works as a checkbox. */
+/** Status: a menu with two checkboxes, Not archived (on to start with) and Archived. Lit up when changed. */
 @Composable
-private fun CheckChip(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    androidx.compose.material3.FilterChip(
-        selected = checked,
-        onClick = { onChange(!checked) },
-        label = { Text(label, maxLines = 1) },
-        leadingIcon = {
-            Icon(
-                if (checked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-        },
-    )
+private fun StatusChip(active: Boolean, archived: Boolean, onActive: (Boolean) -> Unit, onArchived: (Boolean) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val label = when {
+        active && archived -> "Status: All"
+        active -> "Status: Not archived"
+        archived -> "Status: Archived"
+        else -> "Status: None"
+    }
+    Box {
+        androidx.compose.material3.FilterChip(
+            selected = !active || archived,
+            onClick = { open = true },
+            label = { Text(label, maxLines = 1) },
+            trailingIcon = { com.timewatch.app.ui.components.ExpandArrow(open, Modifier.size(18.dp)) },
+        )
+        androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }) {
+            listOf("Not archived" to active, "Archived" to archived).forEachIndexed { i, (text, checked) ->
+                androidx.compose.material3.DropdownMenuItem(
+                    leadingIcon = { Checkbox(checked = checked, onCheckedChange = null) },
+                    text = { Text(text) },
+                    onClick = { if (i == 0) onActive(!checked) else onArchived(!checked) },
+                )
+            }
+        }
+    }
 }
