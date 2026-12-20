@@ -73,6 +73,8 @@ fun MainScreen(messages: Flow<String>) {
     val container = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.timewatch.app.TimewatchApp).container
     val editRequest by container.editRequests.collectAsState()
     LaunchedEffect(editRequest) { if (editRequest != null) open(Tab.Home) }
+    val invoiceRequest by container.invoiceRequests.collectAsState()
+    LaunchedEffect(invoiceRequest) { if (invoiceRequest != null) open(Tab.Invoices) }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(messages) {
         messages.collect { snackbar.showSnackbar(it) }

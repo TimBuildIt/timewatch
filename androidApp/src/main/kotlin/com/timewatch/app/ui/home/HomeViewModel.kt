@@ -82,6 +82,37 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             repo.observeRange(account, range).map { date to it }
         }
 
+    // ---- The three totals can be swiped back to earlier days / weeks / years (0 = now).
+    // Each box steps on its own: [day, week, year] steps back from now.
+    private val shiftState = MutableStateFlow(listOf(0, 0, 0))
+    val shift: StateFlow<List<Int>> = shiftState
+    fun shiftBy(box: Int, n: Int) { shiftState.value = shiftState.value.toMutableList().also { it[box] = (it[box] + n).coerceAtMost(0) } }
+    fun resetShift() { shiftState.value = listOf(0, 0, 0) }
+
+    /** The totals [shift] steps back: that day, that week, that year. Null while showing now. */
+    val shifted: StateFlow<ShiftedTotals?> = combine(shiftState, container.activeAccountId, container.settings.settings) { s, a, _ -> s to a }
+        .flatMapLatest { (s, account) ->
+            if (s.all { it == 0 }) kotlinx.coroutines.flow.flowOf(null) else {
+                val periods = container.periods
+                val today = periods.dateOf(Clock.System.now())
+                val day = today.plus(s[0], DateTimeUnit.DAY)
+                val weekStart = periods.weekStart(today.plus(s[1], DateTimeUnit.WEEK))
+                val year = today.year + s[2]
+                val yearStart = LocalDate(year, 1, 1)
+                val from = minOf(day, weekStart, yearStart)
+                val to = maxOf(day.plus(1, DateTimeUnit.DAY), weekStart.plus(1, DateTimeUnit.WEEK), LocalDate(year + 1, 1, 1))
+                combine(repo.observeRange(account, periods.dates(from, to)), catalog) { list, cat ->
+                    val sheet = Timesheet(list, periods, Clock.System.now(), cat::rate)
+                    ShiftedTotals(
+                        day, weekStart, year,
+                        sheet.worked(day, day.plus(1, DateTimeUnit.DAY)),
+                        sheet.worked(weekStart, weekStart.plus(1, DateTimeUnit.WEEK)),
+                        sheet.worked(yearStart, LocalDate(year + 1, 1, 1)),
+                    )
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     val state: StateFlow<HomeUiState> = combine(now, entries, savedWork, catalog) { now, (date, list), saved, catalog ->
         buildState(now, date, list, saved, catalog)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
@@ -164,3 +195,13 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.runAction(block) }
     }
 }
+
+/** Home's totals for an earlier day, week and year (swiped back). */
+data class ShiftedTotals(
+    val day: LocalDate,
+    val weekStart: LocalDate,
+    val year: Int,
+    val dayWorked: kotlin.time.Duration,
+    val weekWorked: kotlin.time.Duration,
+    val yearWorked: kotlin.time.Duration,
+)

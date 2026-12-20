@@ -1,5 +1,6 @@
 package com.timewatch.app.ui.projects
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -73,6 +74,13 @@ import com.timewatch.app.ui.EntriesViewModel
 import com.timewatch.app.ui.appViewModel
 import com.timewatch.app.ui.components.PickerField
 import com.timewatch.app.ui.components.PickerOption
+import com.timewatch.app.ui.components.FilterMenuChip
+import com.timewatch.app.ui.components.ListToolsPanel
+import com.timewatch.app.ui.components.pullToReveal
+import com.timewatch.app.ui.components.rememberListSelection
+import com.timewatch.app.ui.components.rememberListTools
+import com.timewatch.app.ui.components.sideClickable
+import androidx.compose.foundation.layout.size
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.Overtime
 import com.timewatch.shared.model.Project
@@ -103,7 +111,10 @@ fun ProjectsScreen() {
     val catalog by vm.working.collectAsStateWithLifecycle()
     val settings by settingsVm.settings.collectAsStateWithLifecycle()
     val currency = settings.currency
-    var tab by rememberSaveable { mutableStateOf(CatalogTab.Clients) }
+    // Swiping sideways cycles through the tabs, like tapping them.
+    val pager = androidx.compose.foundation.pager.rememberPagerState { CatalogTab.entries.size }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val tab = CatalogTab.entries[pager.currentPage]
     var editing by remember { mutableStateOf<Editing?>(null) }
     val stats = rememberCatalogStats(settingsVm, catalog)
 
@@ -111,21 +122,23 @@ fun ProjectsScreen() {
         Row(Modifier.padding(horizontal = 16.dp)) { com.timewatch.app.ui.components.CompanyFilterChip(allowAll = false) }
         PrimaryTabRow(selectedTabIndex = tab.ordinal) {
             CatalogTab.entries.forEach { t ->
-                Tab(selected = t == tab, onClick = { tab = t }, text = { Text(t.label) })
+                Tab(selected = t == tab, onClick = { scope.launch { pager.animateScrollToPage(t.ordinal) } }, text = { Text(t.label) })
             }
         }
-        when (tab) {
+        androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 0, key = { it }) { page ->
+        when (CatalogTab.entries[page]) {
             CatalogTab.Clients -> ClientTree(catalog, currency, vm, stats) { editing = it }
-            CatalogTab.Rates -> RateList(catalog, currency, vm) { editing = Editing.Rate(it) }
-            CatalogTab.Mileage -> MileageList(catalog, currency, vm) { editing = Editing.Mileage(it) }
-            CatalogTab.Tax -> TaxList(catalog, vm) { editing = Editing.Tax(it) }
+            CatalogTab.Rates -> RateList(catalog, currency, vm) { editing = it }
+            CatalogTab.Mileage -> MileageList(catalog, currency, vm) { editing = it }
+            CatalogTab.Tax -> TaxList(catalog, vm) { editing = it }
+        }
         }
     }
 
     when (val e = editing) {
         is Editing.Client -> ClientDialog(e.id, catalog, currency, vm) { editing = null }
         is Editing.Project -> ProjectDialog(e.id, catalog, currency, vm) { editing = null }
-        is Editing.Task -> TaskDialog(e.id, catalog, vm) { editing = null }
+        is Editing.Task -> TaskDialog(e.id, catalog, currency, vm) { editing = null }
         is Editing.Rate -> RateDialog(e.id, catalog, currency, vm) { editing = null }
         is Editing.Mileage -> MileageDialog(e.id, catalog, currency, vm) { editing = null }
         is Editing.Tax -> TaxDialog(e.id, catalog, vm) { editing = null }
@@ -135,18 +148,106 @@ fun ProjectsScreen() {
 
 // ---- Clients › projects › tasks
 
+/** How the client tree is ordered (clients, and the projects and tasks inside each). */
+private enum class TreeSort(val label: String) { Name("Name"), Hours("Most hours"), Billed("Most billed"), Unpaid("Most unpaid") }
+
+/** Archived items: shown, hidden, or only those. */
+private enum class ArchivedFilter(val label: String) { Show("Show archived"), Hide("Hide archived"), Only("Only archived") }
+
+/** One line of the flattened tree. [key] is "Kind:id" for selectable lines. */
+private sealed interface TreeLine {
+    val key: String
+    data class ClientLine(val client: com.timewatch.shared.model.Client, val projects: Int, val open: Boolean) : TreeLine { override val key get() = "Client:${client.id}" }
+    data class ProjectLine(val project: Project, val level: Int, val tasks: Int, val open: Boolean) : TreeLine { override val key get() = "Project:${project.id}" }
+    data class TaskLine(val task: com.timewatch.shared.model.Task, val level: Int) : TreeLine { override val key get() = "Task:${task.id}" }
+    data class GroupLine(val id: String, val title: String, val subtitle: String, val open: Boolean) : TreeLine { override val key get() = "Group:$id" }
+    data class Details(val owner: String) : TreeLine { override val key get() = "Details:$owner" }
+    data class AddLine(val parent: String, val level: Int, val placeholder: String) : TreeLine { override val key get() = "Add:$parent" }
+}
+
 @Composable
 private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel, stats: CatalogStats, onEdit: (Editing) -> Unit) {
-    // The arrow opens an item's projects or tasks; tapping its name opens its details. Each is separate.
+    // Tapping the left side of a line opens its details; the right side (with the arrow) its projects or tasks.
     var expanded by rememberSaveable { mutableStateOf(listOf<String>()) }
     var details by rememberSaveable { mutableStateOf(listOf<String>()) }
     var adding by remember { mutableStateOf(false) }
-    // Multi-select: a long press starts it; then taps add or remove rows. Keys are "Kind:id".
-    var selectedKeys by rememberSaveable { mutableStateOf(listOf<String>()) }
-    val sel = TreeSel(selectedKeys) { k -> selectedKeys = if (k in selectedKeys) selectedKeys - k else selectedKeys + k }
-    androidx.activity.compose.BackHandler(enabled = sel.active && com.timewatch.app.ui.LocalTabShown.current) { selectedKeys = emptyList() }
+    val tools = rememberListTools("clients")
+    var sort by rememberSaveable { mutableStateOf(TreeSort.Name) }
+    var archivedFilter by rememberSaveable { mutableStateOf(ArchivedFilter.Show) }
+    val sel = rememberListSelection("clients")
+    androidx.activity.compose.BackHandler(enabled = sel.active && com.timewatch.app.ui.LocalTabShown.current) { sel.clear() }
+    fun toggle(id: String) { expanded = if (id in expanded) expanded - id else expanded + id }
+    fun toggleDetails(id: String) { details = if (id in details) details - id else details + id }
+
+    // ---- Which lines are shown, in order.
+    val searching = tools.query.isNotBlank()
+    fun keep(archived: Boolean) = when (archivedFilter) {
+        ArchivedFilter.Show -> true
+        ArchivedFilter.Hide -> !archived
+        ArchivedFilter.Only -> archived
+    }
+    fun <T> sorted(items: List<T>, name: (T) -> String, st: (T) -> ItemStats): List<T> = when (sort) {
+        TreeSort.Name -> items.sortedBy { name(it).lowercase() }
+        TreeSort.Hours -> items.sortedByDescending { st(it).worked }
+        TreeSort.Billed -> items.sortedByDescending { st(it).amountCents }
+        TreeSort.Unpaid -> items.sortedByDescending { st(it).unpaidCents }
+    }
+    val tasksOf = catalog.activeTasks.groupBy { it.projectId }
+    val projectsOf = catalog.activeProjects.groupBy { it.clientId }
+    fun taskHit(t: com.timewatch.shared.model.Task) = tools.matches(t.name)
+    fun projectHit(p: Project) = tools.matches(p.name) || tasksOf[p.id].orEmpty().any(::taskHit)
+    fun clientHit(c: com.timewatch.shared.model.Client) = tools.matches(c.name) || projectsOf[c.id].orEmpty().any(::projectHit)
+
+    val lines = buildList {
+        fun addTasks(tasks: List<com.timewatch.shared.model.Task>, level: Int, showAll: Boolean) {
+            sorted(tasks.filter { keep(it.archived) && (showAll || taskHit(it)) }, { it.name }) { stats.byTask[it.id] ?: ItemStats.EMPTY }.forEach { t ->
+                add(TreeLine.TaskLine(t, level))
+                if (t.id in details) add(TreeLine.Details(t.id))
+            }
+        }
+        fun addProjects(projects: List<Project>, showAll: Boolean, clientName: String?) {
+            sorted(projects.filter { keep(it.archived) && (showAll || projectHit(it)) }, { it.name }) { stats.byProject[it.id] ?: ItemStats.EMPTY }.forEach { p ->
+                val tasks = tasksOf[p.id].orEmpty()
+                val showTasks = showAll || tools.matches(p.name)
+                val open = p.id in expanded || (searching && !showTasks && tasks.any(::taskHit))
+                add(TreeLine.ProjectLine(p, 1, tasks.size, open))
+                if (p.id in details) add(TreeLine.Details(p.id))
+                if (open) {
+                    addTasks(tasks, 2, showTasks)
+                    if (!searching) add(TreeLine.AddLine(p.id, 2, "New task for ${p.name}"))
+                }
+            }
+            if (clientName != null) Unit
+        }
+        val active = catalog.activeClients.filter { keep(it.archived) && (!searching || clientHit(it)) }
+        sorted(active, { it.name }) { stats.byClient[it.id] ?: ItemStats.EMPTY }.forEach { c ->
+            val projects = projectsOf[c.id].orEmpty()
+            val showAll = !searching || tools.matches(c.name)
+            val open = c.id in expanded || (searching && !showAll)
+            add(TreeLine.ClientLine(c, projects.size, open))
+            if (c.id in details) add(TreeLine.Details(c.id))
+            if (open) {
+                addProjects(projects, showAll, c.name)
+                if (!searching) add(TreeLine.AddLine(c.id, 1, "New project for ${c.name}"))
+            }
+        }
+        val activeClientIds = catalog.activeClients.map { it.id }.toSet()
+        val orphans = catalog.activeProjects.filter { it.clientId == null || it.clientId !in activeClientIds }
+        if (orphans.any { keep(it.archived) && (!searching || projectHit(it)) }) {
+            val open = NO_CLIENT in expanded || searching
+            add(TreeLine.GroupLine(NO_CLIENT, "No client", "Projects not tied to a client", open))
+            if (open) addProjects(orphans, !searching, null)
+        }
+        val shared = catalog.activeTasks.filter { it.projectId == null }
+        if (shared.any { keep(it.archived) && (!searching || taskHit(it)) }) {
+            val open = SHARED_TASKS in expanded || searching
+            add(TreeLine.GroupLine(SHARED_TASKS, "Tasks for all projects", "From before tasks belonged to a project", open))
+            if (open) addTasks(shared, 1, !searching)
+        }
+    }
+    val order = lines.filter { it is TreeLine.ClientLine || it is TreeLine.ProjectLine || it is TreeLine.TaskLine }.map { it.key }
     // Selected items that still exist (one may have been combined away meanwhile).
-    val picked = selectedKeys.mapNotNull { k ->
+    val picked = sel.ids.mapNotNull { k ->
         val (kind, id) = k.split(":", limit = 2).let { com.timewatch.shared.data.CatalogKind.valueOf(it[0]) to it[1] }
         val name = when (kind) {
             com.timewatch.shared.data.CatalogKind.Client -> catalog.client(id)?.takeIf { !it.deleted }?.name
@@ -155,74 +256,84 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
         }
         name?.let { PickedItem(kind, id, it) }
     }
-    fun toggle(id: String) {
-        expanded = if (id in expanded) expanded - id else expanded + id
+    val filtered = sort != TreeSort.Name || archivedFilter != ArchivedFilter.Show
+    if (filtered || searching) tools.shown = true
+
+    /** Left: details (or pick it while selecting); right: open its children (or pick a range). */
+    fun tapOf(key: String, onLeft: () -> Unit, onRight: () -> Unit): (Boolean) -> Unit = { right ->
+        if (sel.active) sel.tap(key, right, order) else if (right) onRight() else onLeft()
     }
-    fun toggleDetails(id: String) {
-        details = if (id in details) details - id else details + id
-    }
-    val activeClientIds = catalog.activeClients.map { it.id }.toSet()
-    val orphanProjects = catalog.activeProjects.filter { it.clientId == null || it.clientId !in activeClientIds }
-    val sharedTasks = catalog.activeTasks.filter { it.projectId == null }
 
     Column(Modifier.fillMaxSize()) {
-    if (sel.active) CatalogSelectionBar(picked, catalog, vm, onClose = { selectedKeys = emptyList() })
+    if (sel.active) CatalogSelectionBar(picked, catalog, vm, onClose = { sel.clear() }, onSelectAll = { sel.addAll(order) })
     Box(Modifier.fillMaxSize()) {
-    LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-        if (catalog.activeClients.isEmpty() && orphanProjects.isEmpty()) {
+    LazyColumn(Modifier.pullToReveal(tools), contentPadding = PaddingValues(bottom = 88.dp)) {
+        if (tools.shown) item(key = "tools") {
+            ListToolsPanel(tools, "Search clients, projects and tasks", filtered, onClear = { sort = TreeSort.Name; archivedFilter = ArchivedFilter.Show }) {
+                FilterMenuChip("Sort", TreeSort.entries.map { PickerOption(it.name, it.label) }, sort.name, { n -> sort = TreeSort.valueOf(n!!) }, allLabel = null)
+                FilterMenuChip("Archived", ArchivedFilter.entries.map { PickerOption(it.name, it.label) }, archivedFilter.name.takeIf { archivedFilter != ArchivedFilter.Show }, { n ->
+                    archivedFilter = n?.let(ArchivedFilter::valueOf) ?: ArchivedFilter.Show
+                }, allLabel = "Show archived")
+            }
+        }
+        if (lines.isEmpty()) {
             item {
                 Text(
-                    "No clients yet. Tap + to add one. Tap a client's name for its details, the arrow for its projects.",
+                    if (searching || filtered) "Nothing matches." else "No clients yet. Tap + to add one. Tap the left side of a client for its details, the right side for its projects.",
                     modifier = Modifier.padding(16.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
-        catalog.activeClients.forEach { client ->
-            val projects = catalog.activeProjects.filter { it.clientId == client.id }
-            val clientStats = stats.byClient[client.id] ?: ItemStats.EMPTY
-            item(key = "c-${client.id}") {
-                TreeRow(
-                    level = 0,
-                    title = client.name,
-                    subtitle = "${count(projects.size, "project")}  ${count(clientStats.invoices, "invoice")}",
-                    expanded = client.id in expanded,
-                    onToggle = { toggle(client.id) },
-                    onClick = sel.click(com.timewatch.shared.data.CatalogKind.Client, client.id) { toggleDetails(client.id) },
-                    stats = clientStats,
-                    currency = currency,
-                    selected = sel.has(com.timewatch.shared.data.CatalogKind.Client, client.id),
-                    archived = client.archived,
-                    onLongClick = sel.longClick(com.timewatch.shared.data.CatalogKind.Client, client.id),
-                )
-            }
-            if (client.id in details) {
-                item(key = "s-${client.id}") {
-                    ItemDetails(clientStats, currency, indent(1), clientInfo(client, catalog, currency), "Edit client") { onEdit(Editing.Client(client.id)) }
+        items(lines, key = { it.key }) { line ->
+            when (line) {
+                is TreeLine.ClientLine -> {
+                    val c = line.client
+                    val st = stats.byClient[c.id] ?: ItemStats.EMPTY
+                    TreeRow(
+                        0, c.name, "${count(line.projects, "project")}  ${count(st.invoices, "invoice")}", line.open, st, currency,
+                        selected = sel.has(line.key), archived = c.archived,
+                        onLongClick = { sel.longPress(line.key) },
+                        onTap = tapOf(line.key, { toggleDetails(c.id) }, { toggle(c.id) }),
+                    )
                 }
-            }
-            if (client.id in expanded) {
-                projectRows(projects, catalog, currency, vm, stats, expanded, details, ::toggle, ::toggleDetails, onEdit, sel)
-                item(key = "add-p-${client.id}") {
-                    AddRow(level = 1, placeholder = "New project for ${client.name}") { name ->
-                        vm.addProject(name, client.id, client.defaultRateId) { id -> expanded = expanded + id }
+                is TreeLine.ProjectLine -> {
+                    val p = line.project
+                    val st = stats.byProject[p.id] ?: ItemStats.EMPTY
+                    TreeRow(
+                        line.level, p.name, "${count(line.tasks, "task")}  ${count(st.invoices, "invoice")}", line.open, st, currency,
+                        selected = sel.has(line.key), archived = p.archived,
+                        onLongClick = { sel.longPress(line.key) },
+                        onTap = tapOf(line.key, { toggleDetails(p.id) }, { toggle(p.id) }),
+                    )
+                }
+                is TreeLine.TaskLine -> {
+                    val t = line.task
+                    val st = stats.byTask[t.id] ?: ItemStats.EMPTY
+                    TreeRow(
+                        line.level, t.name, count(st.invoices, "invoice"), null, st, currency,
+                        selected = sel.has(line.key), archived = t.archived,
+                        onLongClick = { sel.longPress(line.key) },
+                        onTap = tapOf(line.key, { toggleDetails(t.id) }, { toggleDetails(t.id) }),
+                    )
+                }
+                is TreeLine.GroupLine -> TreeRow(0, line.title, line.subtitle, line.open, null, currency, onTap = { if (!sel.active) toggle(line.id) })
+                is TreeLine.Details -> {
+                    val id = line.owner
+                    catalog.client(id)?.let { c ->
+                        ItemDetails(stats.byClient[id] ?: ItemStats.EMPTY, currency, indent(1), clientInfo(c, catalog, currency), "Edit client") { onEdit(Editing.Client(id)) }
+                    } ?: catalog.project(id)?.let { p ->
+                        ItemDetails(stats.byProject[id] ?: ItemStats.EMPTY, currency, indent(2), rateInfo(catalog.rate(p.defaultRateId), p.rateMode, currency), "Edit project") {
+                            onEdit(Editing.Project(id))
+                        }
+                    } ?: catalog.task(id)?.let { t ->
+                        ItemDetails(stats.byTask[id] ?: ItemStats.EMPTY, currency, indent(3), rateInfo(catalog.rate(t.defaultRateId), t.rateMode, currency), "Edit task") {
+                            onEdit(Editing.Task(id))
+                        }
                     }
                 }
-            }
-        }
-        if (orphanProjects.isNotEmpty()) {
-            item(key = "c-$NO_CLIENT") {
-                TreeRow(0, "No client", "Projects not tied to a client", NO_CLIENT in expanded, { toggle(NO_CLIENT) }, onClick = null)
-            }
-            if (NO_CLIENT in expanded) projectRows(orphanProjects, catalog, currency, vm, stats, expanded, details, ::toggle, ::toggleDetails, onEdit, sel)
-        }
-        if (sharedTasks.isNotEmpty()) {
-            item(key = "c-$SHARED_TASKS") {
-                TreeRow(0, "Tasks for all projects", "From before tasks belonged to a project", SHARED_TASKS in expanded, { toggle(SHARED_TASKS) }, onClick = null)
-            }
-            if (SHARED_TASKS in expanded) {
-                items(sharedTasks, key = { "t-${it.id}" }) { task ->
-                    taskRow(1, task, stats, currency, task.id in details, { toggleDetails(task.id) }, onEdit, sel)
+                is TreeLine.AddLine -> AddRow(line.level, line.placeholder) { name ->
+                    if (line.level == 1) vm.addProject(name, line.parent) { id -> expanded = expanded + id } else vm.addTask(name, line.parent)
                 }
             }
         }
@@ -237,6 +348,9 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
         }
     }
 }
+
+private fun rateInfo(rate: Rate?, mode: com.timewatch.shared.model.RateMode, currency: String): List<Pair<String, String>> =
+    listOfNotNull(rate?.let { "Default rate" to (if (mode == com.timewatch.shared.model.RateMode.Own) rateDetail(it, currency) else it.label(currency)) })
 
 /** Asks for a new client's name; the rest is filled in with the pencil afterwards. */
 @Composable
@@ -268,109 +382,41 @@ private fun clientInfo(client: com.timewatch.shared.model.Client, catalog: Catal
         c.address.takeIf { it.isNotBlank() }?.let { "Address" to it.trim() },
         c.phone.takeIf { it.isNotBlank() }?.let { "Phone" to com.timewatch.shared.model.formatPhone(it) },
         c.email.takeIf { it.isNotBlank() }?.let { "Email" to it.trim() },
-        clientRate?.let { "Client rate" to rateDetail(it, currency) },
-        catalog.rate(client.defaultRateId)?.let { "Default rate" to if (it.id == clientRate?.id) "Client rate" else it.label(currency) },
+        catalog.rate(client.defaultRateId)?.let { "Default rate" to if (it.id == clientRate?.id) rateDetail(it, currency) else it.label(currency) },
         c.notes.takeIf { it.isNotBlank() }?.let { "Notes" to it.trim() },
     )
-}
-
-private fun LazyListScope.projectRows(
-    projects: List<Project>,
-    catalog: Catalog,
-    currency: String,
-    vm: CatalogViewModel,
-    stats: CatalogStats,
-    expanded: List<String>,
-    details: List<String>,
-    toggle: (String) -> Unit,
-    toggleDetails: (String) -> Unit,
-    onEdit: (Editing) -> Unit,
-    sel: TreeSel,
-) {
-    projects.forEach { project ->
-        val tasks = catalog.activeTasks.filter { it.projectId == project.id }
-        val projectStats = stats.byProject[project.id] ?: ItemStats.EMPTY
-        item(key = "p-${project.id}") {
-            TreeRow(
-                level = 1,
-                title = project.name,
-                subtitle = "${count(tasks.size, "task")}  ${count(projectStats.invoices, "invoice")}",
-                expanded = project.id in expanded,
-                onToggle = { toggle(project.id) },
-                onClick = sel.click(com.timewatch.shared.data.CatalogKind.Project, project.id) { toggleDetails(project.id) },
-                stats = projectStats,
-                currency = currency,
-                selected = sel.has(com.timewatch.shared.data.CatalogKind.Project, project.id),
-                archived = project.archived,
-                onLongClick = sel.longClick(com.timewatch.shared.data.CatalogKind.Project, project.id),
-            )
-        }
-        if (project.id in details) {
-            item(key = "s-${project.id}") {
-                val rate = catalog.rate(project.defaultRateId)
-                ItemDetails(projectStats, currency, indent(2), listOfNotNull(rate?.let { "Default rate" to it.label(currency) }), "Edit project") {
-                    onEdit(Editing.Project(project.id))
-                }
-            }
-        }
-        if (project.id in expanded) {
-            items(tasks, key = { "t-${it.id}" }) { task -> taskRow(2, task, stats, currency, task.id in details, { toggleDetails(task.id) }, onEdit, sel) }
-            item(key = "add-t-${project.id}") {
-                AddRow(level = 2, placeholder = "New task for ${project.name}") { name -> vm.addTask(name, project.id) }
-            }
-        }
-    }
 }
 
 private fun indent(level: Int): Dp = 16.dp + 24.dp * level
 
 private fun count(n: Int, one: String) = "$n ${if (n == 1) one else one + "s"}"
 
-/** A task line: name, its invoices, and its totals. Tapping it opens its details, with a pencil to edit it. */
-@Composable
-private fun taskRow(level: Int, task: com.timewatch.shared.model.Task, stats: CatalogStats, currency: String, open: Boolean, onToggleDetails: () -> Unit, onEdit: (Editing) -> Unit, sel: TreeSel) {
-    val taskStats = stats.byTask[task.id] ?: ItemStats.EMPTY
-    Column {
-        TreeRow(
-            level, task.name, count(taskStats.invoices, "invoice"), null, null, stats = taskStats, currency = currency,
-            selected = sel.has(com.timewatch.shared.data.CatalogKind.Task, task.id),
-            archived = task.archived,
-            onLongClick = sel.longClick(com.timewatch.shared.data.CatalogKind.Task, task.id),
-            onClick = sel.click(com.timewatch.shared.data.CatalogKind.Task, task.id, onToggleDetails),
-        )
-        if (open) ItemDetails(taskStats, currency, indent(level + 1), emptyList(), "Edit task") { onEdit(Editing.Task(task.id)) }
-    }
-}
-
-/** One tree line: indented by [level], arrow on the right when it can open ([expanded] non-null). */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+/**
+ * One tree line, indented by [level]. Under the name: its counts and, when it can open ([expanded] non-null),
+ * a small arrow. The left side of the line opens the details; the right side opens what is under it.
+ */
 @Composable
 private fun TreeRow(
     level: Int,
     title: String,
     subtitle: String?,
     expanded: Boolean?,
-    onToggle: (() -> Unit)?,
-    stats: ItemStats? = null,
-    currency: String = "",
+    stats: ItemStats?,
+    currency: String,
     /** Picked in the multi-select (highlighted). */
     selected: Boolean = false,
     archived: Boolean = false,
     /** Long press: starts / changes the multi-select. */
     onLongClick: (() -> Unit)? = null,
-    onClick: (() -> Unit)?,
+    onTap: (right: Boolean) -> Unit,
 ) {
-    val tap = onClick ?: onToggle
     Column {
         Row(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
                 .then(if (selected) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
-                .then(
-                    if (tap != null || onLongClick != null) Modifier.combinedClickable(onClick = { tap?.invoke() }, onLongClick = onLongClick)
-                    else Modifier,
-                ),
+                .sideClickable(onLongClick, onTap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Spacer(Modifier.width(indent(level) - 8.dp))
@@ -387,21 +433,21 @@ private fun TreeRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val sub = listOfNotNull(if (archived) "Archived" else null, subtitle).joinToString("  ").ifEmpty { null }
-                if (sub != null) {
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    if (expanded != null) {
+                        // As tall as the text beside it; points down while open.
+                        Icon(
+                            if (expanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = if (expanded) "Open" else "Closed",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 4.dp).size(16.dp),
+                        )
+                    }
                 }
             }
             if (stats != null) StatsColumns(stats, currency)
-            if (expanded != null && onToggle != null) {
-                IconButton(onClick = onToggle) {
-                    Icon(
-                        if (expanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = if (expanded) "Close" else "Open",
-                    )
-                }
-            } else {
-                Spacer(Modifier.width(if (stats != null) 12.dp else 48.dp))
-            }
+            Spacer(Modifier.width(12.dp))
         }
         HorizontalDivider(Modifier.padding(start = indent(level)), color = MaterialTheme.colorScheme.surfaceVariant)
     }
@@ -443,43 +489,34 @@ private fun QuickAdd(placeholder: String, onAdd: (String) -> Unit) {
 // ---- Rates
 
 @Composable
-private fun RateList(catalog: Catalog, currency: String, vm: CatalogViewModel, onClick: (String) -> Unit) {
+private fun RateList(catalog: Catalog, currency: String, vm: CatalogViewModel, onEdit: (Editing) -> Unit) {
     var adding by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize()) {
-    LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-        if (catalog.activeRates.isEmpty()) {
-            item {
-                Text(
-                    "No rates yet. Tap + to add one, then set it as a default on clients or projects. Tap a rate to set up overtime.",
-                    modifier = Modifier.padding(16.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    SimpleCatalogList(
+        key = "rates",
+        all = catalog.activeRates,
+        id = { it.id }, name = { it.name }, amount = { it.hourlyCents },
+        supporting = { rateDetail(it, currency) },
+        headline = { rate ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(rate.name.ifBlank { "Unnamed rate" })
+                if (rate.overtime.isConfigured) {
+                    Text(
+                        "+OT",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onTertiary,
+                        modifier = Modifier.padding(start = 8.dp).background(MaterialTheme.colorScheme.tertiary).padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
             }
-        }
-        items(catalog.activeRates, key = { it.id }) { rate ->
-            ListItem(
-                headlineContent = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(rate.name.ifBlank { "Unnamed rate" })
-                        if (rate.overtime.isConfigured) {
-                            Text(
-                                "+OT",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onTertiary,
-                                modifier = Modifier.padding(start = 8.dp).background(MaterialTheme.colorScheme.tertiary).padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                },
-                supportingContent = { Text(rateDetail(rate, currency)) },
-                modifier = Modifier.clickable { onClick(rate.id) },
-            )
-            HorizontalDivider()
-        }
-    }
-    com.timewatch.app.ui.components.AddFab("New rate", Modifier.align(Alignment.BottomEnd).padding(16.dp)) { adding = true }
-    }
+        },
+        emptyText = "No rates yet. Tap + to add one, then pick it as the default rate on clients, projects or tasks. Tap a rate to set up overtime.",
+        searchHint = "Search rates",
+        addLabel = "New rate",
+        onAdd = { adding = true },
+        onOpen = { onEdit(Editing.Rate(it.id)) },
+        onDelete = { ids -> ids.forEach(vm::deleteRate) },
+    )
     if (adding) NewAmountDialog("New rate", "Rate name", "Per hour ($currency)", ::parseMoneyToCents, onDismiss = { adding = false }) { n, v -> adding = false; vm.addRate(RateInput(n, v)) }
 }
 
@@ -558,22 +595,7 @@ private fun rateOptions(catalog: Catalog, currency: String) = catalog.activeRate
 private fun ClientDialog(id: String, catalog: Catalog, currency: String, vm: CatalogViewModel, onClose: () -> Unit) {
     val client = catalog.client(id) ?: return onClose()
     var name by remember { mutableStateOf(client.name) }
-    val own = catalog.clientRate(id)
-    var rateId by remember { mutableStateOf(client.defaultRateId?.takeIf { it != own?.id }) }
-    var ownAmount by remember { mutableStateOf(own?.let { formatMoney(it.hourlyCents, "").replace(",", "") }.orEmpty()) }
-    var ownDefault by remember { mutableStateOf(own != null && client.defaultRateId == own.id) }
-    var overtimeOn by remember { mutableStateOf(own?.overtime?.isConfigured == true) }
-    var daily by remember { mutableStateOf(own?.overtime?.dailyMinutes?.let(::hours) ?: if (own?.overtime?.isConfigured == true) "" else "8") }
-    var weekly by remember { mutableStateOf(own?.overtime?.weeklyMinutes?.let(::hours) ?: if (own?.overtime?.isConfigured == true) "" else "40") }
-    var percent by remember { mutableStateOf((own?.overtime?.percent ?: 150).toString()) }
-    var applyToExisting by remember { mutableStateOf(false) }
-    val ownCents = parseMoneyToCents(ownAmount)
-    val ownValid = ownAmount.isBlank() || ownCents != null
-    val dailyMinutes = parseHours(daily)
-    val weeklyMinutes = parseHours(weekly)
-    val percentValue = percent.trim().toIntOrNull()?.takeIf { it >= 100 }
-    val overtimeValid = !overtimeOn || (dailyMinutes.isSuccess && weeklyMinutes.isSuccess && percentValue != null &&
-        (dailyMinutes.getOrNull() != null || weeklyMinutes.getOrNull() != null))
+    val rate = rememberItemRateForm("c-$id", client.rateMode, client.listRateId, catalog.clientRate(id))
     var address by remember { mutableStateOf(client.contact.address) }
     var phone by remember { mutableStateOf(client.contact.phone) }
     var email by remember { mutableStateOf(client.contact.email) }
@@ -582,16 +604,9 @@ private fun ClientDialog(id: String, catalog: Catalog, currency: String, vm: Cat
     EditDialog(
         title = "Edit client",
         onSave = {
-            if (ownValid && (ownCents == null || overtimeValid)) {
+            if (rate.valid) {
                 if (archived != client.archived) vm.setArchived(com.timewatch.shared.data.CatalogKind.Client, listOf(id), archived)
-                val overtime = if (overtimeOn) Overtime(dailyMinutes.getOrNull(), weeklyMinutes.getOrNull(), percentValue!!) else Overtime.NONE
-                val edit = com.timewatch.shared.data.ClientRateEdit(ownCents, overtime, ownDefault && ownCents != null, applyToExisting)
-                vm.updateClient(
-                    id, name, if (ownDefault && ownCents != null) null else rateId,
-                    ContactInfo(address, com.timewatch.shared.model.formatPhone(phone), email, notes),
-                    // Untouched when the client never had its own rate and none was typed.
-                    edit.takeIf { own != null || ownCents != null }, onClose,
-                )
+                vm.saveClient(id, name, ContactInfo(address, com.timewatch.shared.model.formatPhone(phone), email, notes), rate.edit(), rate.applyTo, onClose)
             }
         },
         onDelete = { vm.deleteClient(id) },
@@ -599,66 +614,7 @@ private fun ClientDialog(id: String, catalog: Catalog, currency: String, vm: Cat
         onClose = onClose,
     ) {
         OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Text("Client rate", style = MaterialTheme.typography.titleSmall)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(
-                ownAmount, { ownAmount = it },
-                label = { Text("Per hour ($currency)") },
-                placeholder = { Text("None") },
-                singleLine = true,
-                isError = !ownValid,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.weight(1f),
-            )
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Switch(checked = ownDefault && ownCents != null, onCheckedChange = { ownDefault = it }, enabled = ownCents != null)
-                Text("Default", style = MaterialTheme.typography.labelMedium)
-            }
-        }
-        if (ownCents != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Overtime", modifier = Modifier.weight(1f))
-                Switch(checked = overtimeOn, onCheckedChange = { overtimeOn = it })
-            }
-            if (overtimeOn) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        daily, { daily = it }, label = { Text("After h/day") }, singleLine = true, isError = dailyMinutes.isFailure,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        weekly, { weekly = it }, label = { Text("After h/week") }, singleLine = true, isError = weeklyMinutes.isFailure,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f),
-                    )
-                }
-                OutlinedTextField(
-                    percent, { percent = it }, label = { Text("Overtime pay (% of rate)") }, singleLine = true, isError = percentValue == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (own != null) {
-                Row(
-                    Modifier.fillMaxWidth().toggleable(applyToExisting, role = Role.Checkbox, onValueChange = { applyToExisting = it }),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = applyToExisting, onCheckedChange = null)
-                    Text("Also apply changes to existing unpaid entries", modifier = Modifier.padding(start = 8.dp))
-                }
-            }
-        }
-        Text(
-            "E.g. your pay as an employee. Not on the rates list; offered only for this client. Default picks it automatically for this client's hours.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (!(ownDefault && ownCents != null)) {
-            PickerField(
-                label = "Default rate",
-                options = rateOptions(catalog, currency),
-                selectedLabel = catalog.rate(rateId)?.label(currency),
-                onSelect = { rateId = it },
-            )
-        }
+        rate.Content(catalog.activeRates, currency, fallback = null)
         OutlinedTextField(address, { address = it }, label = { Text("Address") }, minLines = 2, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(
             phone, { phone = it }, label = { Text("Phone") }, singleLine = true,
@@ -671,6 +627,7 @@ private fun ClientDialog(id: String, catalog: Catalog, currency: String, vm: Cat
         OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
         Text("Address, phone and email appear on this client's invoices. Notes are only for you.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         ArchiveCheck(archived) { archived = it }
+        ApplyRatePicker(rate.applyTo, recursive = true) { rate.applyTo = it }
     }
 }
 
@@ -679,13 +636,15 @@ private fun ProjectDialog(id: String, catalog: Catalog, currency: String, vm: Ca
     val project = catalog.project(id) ?: return onClose()
     var name by remember { mutableStateOf(project.name) }
     var clientId by remember { mutableStateOf(project.clientId) }
-    var rateId by remember { mutableStateOf(project.defaultRateId) }
     var archived by remember { mutableStateOf(project.archived) }
+    val rate = rememberItemRateForm("p-$id", project.rateMode, project.listRateId, catalog.projectRate(id))
     EditDialog(
         title = "Edit project",
         onSave = {
-            if (archived != project.archived) vm.setArchived(com.timewatch.shared.data.CatalogKind.Project, listOf(id), archived)
-            vm.updateProject(id, name, clientId, rateId, onClose)
+            if (rate.valid) {
+                if (archived != project.archived) vm.setArchived(com.timewatch.shared.data.CatalogKind.Project, listOf(id), archived)
+                vm.saveProject(id, name, clientId, rate.edit(), rate.applyTo, onClose)
+            }
         },
         onDelete = { vm.deleteProject(id) },
         deleteWarning = "\"${project.name}\" and its tasks will be removed from the lists. Existing time entries keep them.",
@@ -699,28 +658,30 @@ private fun ProjectDialog(id: String, catalog: Catalog, currency: String, vm: Ca
             onSelect = { clientId = it },
             noneLabel = "No client",
         )
-        PickerField(
-            label = "Default rate",
-            options = catalog.ratesFor(clientId).map { PickerOption(it.id, it.label(currency)) },
-            selectedLabel = catalog.rate(rateId)?.label(currency),
-            onSelect = { rateId = it },
-            noneLabel = "Use client's rate",
+        rate.Content(
+            listOfNotNull(catalog.clientRate(clientId)) + catalog.activeRates, currency,
+            fallback = catalog.rate(catalog.client(clientId)?.defaultRateId)?.let { "the client's rate (${it.label(currency)})" } ?: "the rate picked when working",
         )
         ArchiveCheck(archived) { archived = it }
+        ApplyRatePicker(rate.applyTo, recursive = true) { rate.applyTo = it }
     }
 }
 
 @Composable
-private fun TaskDialog(id: String, catalog: Catalog, vm: CatalogViewModel, onClose: () -> Unit) {
+private fun TaskDialog(id: String, catalog: Catalog, currency: String, vm: CatalogViewModel, onClose: () -> Unit) {
     val task = catalog.task(id) ?: return onClose()
     var name by remember { mutableStateOf(task.name) }
     var projectId by remember { mutableStateOf(task.projectId) }
     var archived by remember { mutableStateOf(task.archived) }
+    val rate = rememberItemRateForm("t-$id", task.rateMode, task.listRateId, catalog.taskRate(id))
+    val project = catalog.project(projectId)
     EditDialog(
         title = "Edit task",
         onSave = {
-            if (archived != task.archived) vm.setArchived(com.timewatch.shared.data.CatalogKind.Task, listOf(id), archived)
-            vm.updateTask(id, name, projectId, onClose)
+            if (rate.valid) {
+                if (archived != task.archived) vm.setArchived(com.timewatch.shared.data.CatalogKind.Task, listOf(id), archived)
+                vm.saveTask(id, name, projectId, rate.edit(), rate.applyTo, onClose)
+            }
         },
         onDelete = { vm.deleteTask(id) },
         deleteWarning = "\"${task.name}\" will be removed from the lists. Existing time entries keep it.",
@@ -730,11 +691,17 @@ private fun TaskDialog(id: String, catalog: Catalog, vm: CatalogViewModel, onClo
         PickerField(
             label = "Project",
             options = catalog.activeProjects.map { p -> PickerOption(p.id, catalog.client(p.clientId)?.let { "${p.name} · ${it.name}" } ?: p.name) },
-            selectedLabel = catalog.project(projectId)?.name,
+            selectedLabel = project?.name,
             onSelect = { projectId = it },
             noneLabel = "All projects",
         )
+        val inherited = catalog.rate(catalog.defaultRateFor(project?.clientId, projectId, null))
+        rate.Content(
+            listOfNotNull(catalog.projectRate(projectId), catalog.clientRate(project?.clientId)) + catalog.activeRates, currency,
+            fallback = inherited?.let { "the project's or client's rate (${it.label(currency)})" } ?: "the rate picked when working",
+        )
         ArchiveCheck(archived) { archived = it }
+        ApplyRatePicker(rate.applyTo, recursive = false) { rate.applyTo = it }
     }
 }
 
@@ -747,9 +714,7 @@ private fun RateDialog(id: String, catalog: Catalog, currency: String, vm: Catal
     var daily by remember { mutableStateOf(rate.overtime.dailyMinutes?.let(::hours) ?: if (rate.overtime.isConfigured) "" else "8") }
     var weekly by remember { mutableStateOf(rate.overtime.weeklyMinutes?.let(::hours) ?: if (rate.overtime.isConfigured) "" else "40") }
     var percent by remember { mutableStateOf(rate.overtime.percent.toString()) }
-    var applyToExisting by remember { mutableStateOf(false) }
-    var unpaidCount by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(id) { unpaidCount = vm.unpaidEntriesWithRate(id) }
+    var applyTo by remember { mutableStateOf<com.timewatch.shared.data.ApplyRateTo?>(null) }
     val cents = parseMoneyToCents(amount)
     val dailyMinutes = parseHours(daily)
     val weeklyMinutes = parseHours(weekly)
@@ -760,7 +725,7 @@ private fun RateDialog(id: String, catalog: Catalog, currency: String, vm: Catal
 
     EditDialog(
         title = "Edit rate",
-        onSave = { if (cents != null && overtimeValid) vm.updateRate(id, RateInput(name, cents), overtime, applyToExisting, onClose) },
+        onSave = { if (cents != null && overtimeValid) vm.updateRate(id, RateInput(name, cents), overtime, applyTo, onClose) },
         onDelete = { vm.deleteRate(id) },
         deleteWarning = "This rate will be removed from the lists. Existing time entries keep the amount they were recorded with.",
         onClose = onClose,
@@ -816,51 +781,28 @@ private fun RateDialog(id: String, catalog: Catalog, currency: String, vm: Catal
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
-            Modifier.fillMaxWidth().toggleable(applyToExisting, role = Role.Checkbox, onValueChange = { applyToExisting = it }),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(checked = applyToExisting, onCheckedChange = null)
-            Column(Modifier.padding(start = 8.dp)) {
-                Text("Also apply to existing entries")
-                Text(
-                    unpaidCount?.let { "$it unpaid ${if (it == 1L) "entry uses" else "entries use"} this rate. " }.orEmpty() +
-                        "Paid entries never change.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        ApplyRatePicker(applyTo, recursive = false) { applyTo = it }
     }
 }
 
 // ---- Mileage rates
 
 @Composable
-private fun MileageList(catalog: Catalog, currency: String, vm: CatalogViewModel, onClick: (String) -> Unit) {
+private fun MileageList(catalog: Catalog, currency: String, vm: CatalogViewModel, onEdit: (Editing) -> Unit) {
     var adding by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize()) {
-    LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-        if (catalog.activeMileageRates.isEmpty()) {
-            item {
-                Text(
-                    "No mileage rates yet. Tap + to add one (for example IRS at 0.725 a mile), then pick it next to Miles on an entry.",
-                    modifier = Modifier.padding(16.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        items(catalog.activeMileageRates, key = { it.id }) { rate ->
-            ListItem(
-                headlineContent = { Text(rate.name.ifBlank { "Unnamed rate" }) },
-                supportingContent = { Text("${formatMills(rate.millsPerMile, currency)} per mile") },
-                modifier = Modifier.clickable { onClick(rate.id) },
-            )
-            HorizontalDivider()
-        }
-    }
-    com.timewatch.app.ui.components.AddFab("New mileage rate", Modifier.align(Alignment.BottomEnd).padding(16.dp)) { adding = true }
-    }
+    SimpleCatalogList(
+        key = "mileage",
+        all = catalog.activeMileageRates,
+        id = { it.id }, name = { it.name }, amount = { it.millsPerMile },
+        supporting = { "${formatMills(it.millsPerMile, currency)} per mile" },
+        headline = { Text(it.name.ifBlank { "Unnamed rate" }) },
+        emptyText = "No mileage rates yet. Tap + to add one (for example IRS at 0.725 a mile), then pick it next to Miles on an entry.",
+        searchHint = "Search mileage rates",
+        addLabel = "New mileage rate",
+        onAdd = { adding = true },
+        onOpen = { onEdit(Editing.Mileage(it.id)) },
+        onDelete = { ids -> ids.forEach(vm::deleteMileageRate) },
+    )
     if (adding) NewAmountDialog("New mileage rate", "Rate name", "Per mile ($currency)", ::parseMoneyToMills, onDismiss = { adding = false }) { n, v -> adding = false; vm.addMileageRate(MileageInput(n, v)) }
 }
 
@@ -916,31 +858,21 @@ private fun MileageDialog(id: String, catalog: Catalog, currency: String, vm: Ca
 // ---- Tax rates
 
 @Composable
-private fun TaxList(catalog: Catalog, vm: CatalogViewModel, onClick: (String) -> Unit) {
+private fun TaxList(catalog: Catalog, vm: CatalogViewModel, onEdit: (Editing) -> Unit) {
     var adding by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize()) {
-    LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
-        if (catalog.activeTaxRates.isEmpty()) {
-            item {
-                Text(
-                    "No tax rates yet. Tap + to add one (for example Sales tax at 6.25%), then pick it when making an invoice. " +
-                        "It is charged on the line items you tick as taxable.",
-                    modifier = Modifier.padding(16.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        items(catalog.activeTaxRates, key = { it.id }) { rate ->
-            ListItem(
-                headlineContent = { Text(rate.name.ifBlank { "Unnamed tax" }) },
-                supportingContent = { Text(formatPercent(rate.percentThousandths)) },
-                modifier = Modifier.clickable { onClick(rate.id) },
-            )
-            HorizontalDivider()
-        }
-    }
-    com.timewatch.app.ui.components.AddFab("New tax rate", Modifier.align(Alignment.BottomEnd).padding(16.dp)) { adding = true }
-    }
+    SimpleCatalogList(
+        key = "tax",
+        all = catalog.activeTaxRates,
+        id = { it.id }, name = { it.name }, amount = { it.percentThousandths },
+        supporting = { formatPercent(it.percentThousandths) },
+        headline = { Text(it.name.ifBlank { "Unnamed tax" }) },
+        emptyText = "No tax rates yet. Tap + to add one (for example Sales tax at 6.25%), then pick it when making an invoice. It is charged on the line items you tick as taxable.",
+        searchHint = "Search tax rates",
+        addLabel = "New tax rate",
+        onAdd = { adding = true },
+        onOpen = { onEdit(Editing.Tax(it.id)) },
+        onDelete = { ids -> ids.forEach(vm::deleteTaxRate) },
+    )
     if (adding) NewAmountDialog("New tax rate", "Tax name", "Percent (%)", ::parsePercentToThousandths, onDismiss = { adding = false }) { n, v -> adding = false; vm.addTaxRate(TaxInput(n, v)) }
 }
 

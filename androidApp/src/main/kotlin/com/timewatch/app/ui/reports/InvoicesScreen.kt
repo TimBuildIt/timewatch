@@ -1,5 +1,16 @@
 package com.timewatch.app.ui.reports
 
+import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import com.timewatch.app.ui.components.sideClickable
+import com.timewatch.app.ui.components.pullToReveal
+import androidx.compose.foundation.layout.size
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.datetime.LocalDate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -81,8 +92,15 @@ import kotlinx.coroutines.launch
 @Composable
 fun InvoicesScreen() {
     var building by rememberSaveable { mutableStateOf(false) }
+    val requestContainer = (LocalContext.current.applicationContext as TimewatchApp).container
+    val request by requestContainer.invoiceRequests.collectAsStateWithLifecycle()
+    // Entries picked on the calendar: a fresh builder preset with them.
+    var preset by remember { mutableStateOf<com.timewatch.app.InvoiceRequest?>(null) }
+    LaunchedEffect(request) {
+        request?.let { preset = it; building = true; requestContainer.invoiceRequests.value = null }
+    }
     if (building) {
-        InvoiceBuilder(onBack = { building = false })
+        key(preset) { InvoiceBuilder(preset = preset, onBack = { building = false; preset = null }) }
         return
     }
 
@@ -94,41 +112,95 @@ fun InvoicesScreen() {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val invoices by remember { container.scopedInvoices() }.collectAsStateWithLifecycle(null)
     var open by rememberSaveable { mutableStateOf<String?>(null) }
+    // Pull down for search and the filters (styled like the calendar page's).
+    val tools = com.timewatch.app.ui.components.rememberListTools("invoices")
     var sort by rememberSaveable { mutableStateOf(InvoiceSort.Newest) }
-    var filter by rememberSaveable { mutableStateOf(InvoiceFilter.All.name) } // an InvoiceFilter, or "client:<id>"
+    var fromDay by rememberSaveable { mutableStateOf<String?>(null) }
+    var toDay by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickRange by remember { mutableStateOf(false) }
+    var clientFilter by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var statusFilter by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var typeFilter by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val from = fromDay?.let(LocalDate::parse)
+    val to = toDay?.let(LocalDate::parse)
     val clientsWithInvoices = invoices.orEmpty().mapNotNull { it.clientId }.distinct()
-        .mapNotNull { id -> catalog.client(id)?.let { id to it.name } }.sortedBy { it.second.lowercase() }
-    val shown = invoices?.let { all -> sort.apply(all.filter { matches(it, filter) }) { catalog.client(it)?.name.orEmpty() } }
+        .mapNotNull { id -> catalog.client(id)?.let { com.timewatch.app.ui.components.PickerOption(id, it.name) } }.sortedBy { it.label.lowercase() }
+    val shown = invoices?.let { all ->
+        sort.apply(
+            all.filter { inv ->
+                (from == null || to == null || inv.issuedOn in from..to) &&
+                    (clientFilter.isEmpty() || inv.clientId in clientFilter) &&
+                    (statusFilter.isEmpty() || (if (inv.paid) "Paid" else "Unpaid") in statusFilter) &&
+                    (typeFilter.isEmpty() || (if (inv.showAmounts) "Invoice" else "Report") in typeFilter) &&
+                    tools.matches(inv.number, catalog.client(inv.clientId)?.name, inv.note, inv.checkNumber, inv.paidNote)
+            },
+        ) { catalog.client(it)?.name.orEmpty() }
+    }
+    val filtered = from != null || clientFilter.isNotEmpty() || statusFilter.isNotEmpty() || typeFilter.isNotEmpty() || sort != InvoiceSort.Newest
+    if (filtered || tools.query.isNotBlank()) tools.shown = true
+    val sel = com.timewatch.app.ui.components.rememberListSelection("invoices")
+    androidx.activity.compose.BackHandler(enabled = sel.active && com.timewatch.app.ui.LocalTabShown.current) { sel.clear() }
+    val order = shown.orEmpty().map { it.id }
+    val picked = invoices.orEmpty().filter { sel.has(it.id) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
+    Column(Modifier.fillMaxSize()) {
+    if (sel.active) {
+        com.timewatch.app.ui.components.ListSelectionBar(sel.count, "selected", onClose = { sel.clear() }, onSelectAll = { sel.addAll(order) }) {
+            val allPaid = picked.isNotEmpty() && picked.all { it.paid }
+            androidx.compose.material3.TextButton(onClick = {
+                val ids = picked.map { it.id }
+                scope.launch { container.runAction { ids.forEach { container.invoices.setPaid(it, !allPaid) } } }
+                sel.clear()
+            }) { Text(if (allPaid) "Mark unpaid" else "Mark paid") }
+            androidx.compose.material3.IconButton(onClick = { confirmDelete = true }) {
+                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Delete, contentDescription = "Delete selected")
+            }
+        }
+    }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
+        LazyColumn(Modifier.pullToReveal(tools), contentPadding = PaddingValues(bottom = 88.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Invoices", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                    com.timewatch.app.ui.components.CompanyFilterChip()
+                    if (!tools.shown) androidx.compose.material3.IconButton(onClick = { tools.shown = true }) {
+                        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Search, contentDescription = "Search and filter")
+                    }
                 }
             }
-            item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.timewatch.app.ui.components.PickerField(
-                        label = "Sort",
-                        options = InvoiceSort.entries.map { com.timewatch.app.ui.components.PickerOption(it.name, it.label) },
-                        selectedLabel = sort.label,
-                        selectedId = sort.name,
-                        onSelect = { id -> sort = InvoiceSort.entries.firstOrNull { it.name == id } ?: InvoiceSort.Newest },
-                        noneLabel = null,
-                        modifier = Modifier.weight(1f),
+            if (tools.shown) item(key = "tools") {
+                com.timewatch.app.ui.components.ListToolsPanel(
+                    tools, "Search number, client, notes", filtered,
+                    onClear = {
+                        fromDay = null; toDay = null; clientFilter = emptyList(); statusFilter = emptyList(); typeFilter = emptyList(); sort = InvoiceSort.Newest
+                    },
+                    moreChips = {
+                        com.timewatch.app.ui.components.CompanyFilterChip()
+                        com.timewatch.app.ui.components.MultiFilterChip("Client", clientsWithInvoices, clientFilter) { clientFilter = it }
+                        com.timewatch.app.ui.components.MultiFilterChip(
+                            "Status", listOf(com.timewatch.app.ui.components.PickerOption("Unpaid", "Not paid"), com.timewatch.app.ui.components.PickerOption("Paid", "Paid")), statusFilter, searchable = false,
+                        ) { statusFilter = it }
+                        com.timewatch.app.ui.components.MultiFilterChip(
+                            "Type", listOf(com.timewatch.app.ui.components.PickerOption("Invoice", "Invoices"), com.timewatch.app.ui.components.PickerOption("Report", "Reports")), typeFilter, searchable = false,
+                        ) { typeFilter = it }
+                    },
+                ) {
+                    androidx.compose.material3.FilterChip(
+                        selected = from != null,
+                        onClick = { pickRange = true },
+                        leadingIcon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        label = { Text(if (from != null && to != null) "${Fmt.monthDay(from)} – ${Fmt.monthDay(to)}" else "Any date", maxLines = 1) },
+                        trailingIcon = if (from != null) ({
+                            androidx.compose.material3.Icon(
+                                androidx.compose.material.icons.Icons.Filled.Close, contentDescription = "Any date",
+                                modifier = Modifier.size(18.dp).clickable { fromDay = null; toDay = null },
+                            )
+                        }) else null,
                     )
-                    val filterOptions = InvoiceFilter.entries.map { com.timewatch.app.ui.components.PickerOption(it.name, it.label) } +
-                        clientsWithInvoices.map { (id, name) -> com.timewatch.app.ui.components.PickerOption("client:$id", name) }
-                    com.timewatch.app.ui.components.PickerField(
-                        label = "Show",
-                        options = filterOptions,
-                        selectedLabel = filterOptions.firstOrNull { it.id == filter }?.label ?: InvoiceFilter.All.label,
-                        selectedId = filter,
-                        onSelect = { filter = it ?: InvoiceFilter.All.name },
-                        noneLabel = null,
-                        modifier = Modifier.weight(1f),
+                    com.timewatch.app.ui.components.FilterMenuChip(
+                        "Sort", InvoiceSort.entries.map { com.timewatch.app.ui.components.PickerOption(it.name, it.label) }, sort.name,
+                        { n -> sort = InvoiceSort.valueOf(n!!) }, allLabel = null,
                     )
                 }
             }
@@ -136,21 +208,46 @@ fun InvoicesScreen() {
             if (list != null && list.isEmpty()) {
                 item {
                     Text(
-                        if (invoices.orEmpty().isEmpty()) "No invoices yet. Tap + to make one from your recorded time." else "No invoices match. Change Show above.",
+                        if (invoices.orEmpty().isEmpty()) "No invoices yet. Tap + to make one from your recorded time, or select entries on the calendar and tap Invoice." else "No invoices match.",
                         modifier = Modifier.padding(16.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             items(list.orEmpty(), key = { it.id }) { invoice ->
-                InvoiceRow(invoice, catalog, settings.currency, expanded = open == invoice.id) {
-                    open = if (open == invoice.id) null else invoice.id
+                InvoiceRow(
+                    invoice, catalog, settings.currency, expanded = open == invoice.id, selected = sel.has(invoice.id),
+                    onLongClick = { sel.longPress(invoice.id) },
+                ) { right ->
+                    if (sel.active) sel.tap(invoice.id, right, order) else open = if (open == invoice.id) null else invoice.id
                 }
-                if (open == invoice.id) InvoiceDetails(invoice, catalog, settings.currency, vm, catalogVm)
+                if (open == invoice.id && !sel.active) InvoiceDetails(invoice, catalog, settings.currency, vm, catalogVm)
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             }
         }
-        com.timewatch.app.ui.components.AddFab("New invoice", Modifier.align(Alignment.BottomEnd).padding(16.dp), onClick = { building = true })
+        if (!sel.active) com.timewatch.app.ui.components.AddFab("New invoice", Modifier.align(Alignment.BottomEnd).padding(16.dp), onClick = { building = true })
+    }
+    }
+    if (pickRange) {
+        val today = kotlinx.datetime.Clock.System.now().toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()).date
+        com.timewatch.app.ui.components.DateRangeDialog(
+            initialFrom = from ?: today, initialTo = to ?: today,
+            onPick = { a, b -> fromDay = a.toString(); toDay = b.toString(); pickRange = false },
+            onDismiss = { pickRange = false },
+        )
+    }
+    if (confirmDelete) {
+        com.timewatch.app.ui.components.ConfirmDeleteDialog(
+            title = "Delete ${sel.count} selected?",
+            text = "They are removed from the history. Their entries stay, and go back to not invoiced, even if they were paid.",
+            onConfirm = {
+                confirmDelete = false
+                val ids = sel.ids
+                scope.launch { container.runAction { ids.forEach { container.invoices.delete(it) } } }
+                sel.clear()
+            },
+            onDismiss = { confirmDelete = false },
+        )
     }
 }
 
@@ -162,8 +259,20 @@ fun InvoicesScreen() {
  * Yellow bar while unpaid, green once paid.
  */
 @Composable
-private fun InvoiceRow(invoice: Invoice, catalog: Catalog, currency: String, expanded: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).clickable(onClick = onClick)) {
+private fun InvoiceRow(
+    invoice: Invoice,
+    catalog: Catalog,
+    currency: String,
+    expanded: Boolean,
+    selected: Boolean,
+    onLongClick: () -> Unit,
+    onTap: (right: Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+            .then(if (selected) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
+            .sideClickable(onLongClick, onTap),
+    ) {
         Box(Modifier.width(5.dp).fillMaxHeight().background(invoice.status.color()))
         Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -400,17 +509,3 @@ private enum class InvoiceSort(val label: String) {
 }
 
 /** Which invoices are listed; a client is also a choice ("client:<id>"). */
-private enum class InvoiceFilter(val label: String) {
-    All("All"), Unpaid("Unpaid"), Paid("Paid"), Invoices("Invoices only"), Reports("Reports only"),
-}
-
-private fun matches(invoice: Invoice, filter: String): Boolean = when {
-    filter.startsWith("client:") -> invoice.clientId == filter.removePrefix("client:")
-    else -> when (InvoiceFilter.entries.firstOrNull { it.name == filter } ?: InvoiceFilter.All) {
-        InvoiceFilter.All -> true
-        InvoiceFilter.Unpaid -> !invoice.paid
-        InvoiceFilter.Paid -> invoice.paid
-        InvoiceFilter.Invoices -> invoice.showAmounts
-        InvoiceFilter.Reports -> !invoice.showAmounts
-    }
-}

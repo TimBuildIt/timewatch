@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,17 +40,6 @@ import com.timewatch.app.ui.components.PickerOption
 import com.timewatch.shared.data.CatalogKind
 import com.timewatch.shared.model.Catalog
 
-/** Rows picked in the client tree's multi-select, as "Kind:id" keys. */
-class TreeSel(private val keys: List<String>, private val toggle: (String) -> Unit) {
-    val active get() = keys.isNotEmpty()
-    private fun key(kind: CatalogKind, id: String) = "${kind.name}:$id"
-    fun has(kind: CatalogKind, id: String) = key(kind, id) in keys
-
-    /** While selecting, a tap adds or removes the row; otherwise it does [normal]. */
-    fun click(kind: CatalogKind, id: String, normal: () -> Unit): () -> Unit = { if (active) toggle(key(kind, id)) else normal() }
-    fun longClick(kind: CatalogKind, id: String): () -> Unit = { toggle(key(kind, id)) }
-}
-
 data class PickedItem(val kind: CatalogKind, val id: String, val name: String)
 
 private fun plural(kind: CatalogKind, n: Int) = kind.label.lowercase() + if (n == 1) "" else "s"
@@ -65,7 +55,7 @@ private sealed interface SelectionAction {
  * Combining and converting need rows of one type.
  */
 @Composable
-fun CatalogSelectionBar(picked: List<PickedItem>, catalog: Catalog, vm: CatalogViewModel, onClose: () -> Unit) {
+fun CatalogSelectionBar(picked: List<PickedItem>, catalog: Catalog, vm: CatalogViewModel, onClose: () -> Unit, onSelectAll: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var action by remember { mutableStateOf<SelectionAction?>(null) }
     val kind = picked.map { it.kind }.distinct().singleOrNull()
@@ -80,6 +70,7 @@ fun CatalogSelectionBar(picked: List<PickedItem>, catalog: Catalog, vm: CatalogV
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
+                IconButton(onClick = onSelectAll) { Icon(Icons.Filled.SelectAll, contentDescription = "Select all shown") }
                 Box {
                     IconButton(onClick = { menu = true }, enabled = picked.isNotEmpty()) { Icon(Icons.Filled.Edit, contentDescription = "Change selected") }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
@@ -109,7 +100,7 @@ fun CatalogSelectionBar(picked: List<PickedItem>, catalog: Catalog, vm: CatalogV
             }
             Text(
                 if (kind == null) "Pick rows of one type (clients, projects or tasks) to combine or convert them."
-                else "Tap rows to add or remove them. Long-press to start a selection.",
+                else com.timewatch.app.ui.components.SELECTION_HINT,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
             )

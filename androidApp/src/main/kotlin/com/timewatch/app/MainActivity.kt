@@ -43,6 +43,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Leaving the app: switch the launcher icon if the Christmas theme started or ended. */
+    override fun onStop() {
+        super.onStop()
+        val container = (application as TimewatchApp).container
+        runCatching { LauncherIcon.update(this, container.settings.settings.value.holidayThemes) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

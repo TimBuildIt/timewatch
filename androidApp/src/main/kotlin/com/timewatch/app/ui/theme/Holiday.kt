@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -95,10 +96,13 @@ fun ChristmasLights(modifier: Modifier = Modifier) {
     }
 }
 
-/** A Santa hat, drawn tilted to the right; place it over a corner of a button. */
+/**
+ * A Santa hat, its tip flopping to the right, [width] wide (taller than wide). Its white band is the
+ * bottom fifth: line that up with the top edge of what it sits on. It keeps its size even in a smaller box.
+ */
 @Composable
-fun SantaHat(modifier: Modifier = Modifier) {
-    Canvas(modifier.size(width = 30.dp, height = 34.dp)) {
+fun SantaHat(modifier: Modifier = Modifier, width: androidx.compose.ui.unit.Dp = 30.dp) {
+    Canvas(modifier.requiredSize(width = width, height = width * 34f / 30f)) {
         val w = size.width
         val h = size.height
         val red = Color(0xFFD32F2F)

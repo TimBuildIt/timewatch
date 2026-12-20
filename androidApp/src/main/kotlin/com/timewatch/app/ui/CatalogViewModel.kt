@@ -44,6 +44,28 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
         clientRate: com.timewatch.shared.data.ClientRateEdit? = null, onDone: () -> Unit = {},
     ) = run({ repo.updateClient(accountId, id, name, defaultRateId, contact, clientRate) }, { onDone() })
 
+    /** Saves a client's name and details, then its default rate. */
+    fun saveClient(id: String, name: String, contact: com.timewatch.shared.model.ContactInfo, rate: com.timewatch.shared.data.ItemRateEdit, applyTo: com.timewatch.shared.data.ApplyRateTo? = null, onDone: () -> Unit = {}) =
+        run({
+            repo.updateClientDetails(accountId, id, name, contact)
+            repo.setItemRate(accountId, com.timewatch.shared.data.CatalogKind.Client, id, rate)
+            applyTo?.let { repo.applyItemRate(accountId, com.timewatch.shared.data.CatalogKind.Client, id, it) }
+        }, { onDone() })
+
+    fun saveProject(id: String, name: String, clientId: String?, rate: com.timewatch.shared.data.ItemRateEdit, applyTo: com.timewatch.shared.data.ApplyRateTo? = null, onDone: () -> Unit = {}) =
+        run({
+            repo.updateProjectDetails(accountId, id, name, clientId)
+            repo.setItemRate(accountId, com.timewatch.shared.data.CatalogKind.Project, id, rate)
+            applyTo?.let { repo.applyItemRate(accountId, com.timewatch.shared.data.CatalogKind.Project, id, it) }
+        }, { onDone() })
+
+    fun saveTask(id: String, name: String, projectId: String?, rate: com.timewatch.shared.data.ItemRateEdit, applyTo: com.timewatch.shared.data.ApplyRateTo? = null, onDone: () -> Unit = {}) =
+        run({
+            repo.updateTask(accountId, id, name, projectId)
+            repo.setItemRate(accountId, com.timewatch.shared.data.CatalogKind.Task, id, rate)
+            applyTo?.let { repo.applyItemRate(accountId, com.timewatch.shared.data.CatalogKind.Task, id, it) }
+        }, { onDone() })
+
     fun setArchived(kind: com.timewatch.shared.data.CatalogKind, ids: Collection<String>, archived: Boolean) =
         run({ repo.setArchived(kind, ids, archived) }, {})
 
@@ -74,8 +96,8 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
     fun addRate(input: RateInput, overtime: Overtime = Overtime.NONE, account: String? = null, onAdded: (String) -> Unit = {}) =
         run({ repo.addRate(account ?: accountId, input.name, input.hourlyCents, overtime) }, onAdded)
 
-    fun updateRate(id: String, input: RateInput, overtime: Overtime, applyToExisting: Boolean, onDone: () -> Unit = {}) =
-        run({ repo.updateRate(id, input.name, input.hourlyCents, overtime, applyToExisting) }, { onDone() })
+    fun updateRate(id: String, input: RateInput, overtime: Overtime, applyTo: com.timewatch.shared.data.ApplyRateTo?, onDone: () -> Unit = {}) =
+        run({ repo.updateRate(id, input.name, input.hourlyCents, overtime, applyTo = applyTo) }, { onDone() })
 
     /** Unpaid entries recorded with [rateId] — what "apply to existing entries" would change. */
     suspend fun unpaidEntriesWithRate(rateId: String): Long = container.timeEntries.unpaidCountForRate(rateId)

@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -102,7 +103,7 @@ private const val ALL = "all"
 
 /** Make a new invoice: pick a period, client and status, preview it, then save it to the history. */
 @Composable
-fun InvoiceBuilder(onBack: () -> Unit) {
+fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest? = null) {
     val vm = appViewModel { EntriesViewModel(it) }
     val context = LocalContext.current
     val container = (context.applicationContext as TimewatchApp).container
@@ -114,19 +115,21 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     val now by rememberNow()
     val today = periods.dateOf(now)
 
-    var period by rememberSaveable { mutableStateOf(ReportPeriod.All) }
-    var customFrom by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(periods.monthStart(today)) }
-    var customTo by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(today) }
-    var clientId by rememberSaveable { mutableStateOf<String?>(null) }
+    var period by rememberSaveable { mutableStateOf(if (preset != null) ReportPeriod.Custom else ReportPeriod.All) }
+    var customFrom by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(preset?.from ?: periods.monthStart(today)) }
+    var customTo by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(preset?.to ?: today) }
+    var clientId by rememberSaveable { mutableStateOf(preset?.clientId) }
+    // Only these entries (picked on the calendar); null: every entry that matches.
+    var onlyIds by rememberSaveable { mutableStateOf(preset?.entryIds) }
     var projectId by rememberSaveable { mutableStateOf<String?>(null) }
     var taskId by rememberSaveable { mutableStateOf<String?>(null) }
     // New invoices are normally for work not invoiced yet.
-    var status by rememberSaveable { mutableStateOf(BillingStatus.Unbilled.name) }
+    var status by rememberSaveable { mutableStateOf(if (preset != null) ALL else BillingStatus.Unbilled.name) }
     var number by rememberSaveable { mutableStateOf("") }
     // Each company numbers its own invoices; switching company clears choices that belong to the other one.
     var numberFor by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(accountId) {
-        if (numberFor != null && numberFor != accountId) { clientId = null; projectId = null; taskId = null; number = "" }
+        if (numberFor != null && numberFor != accountId) { clientId = null; projectId = null; taskId = null; onlyIds = null; number = "" }
         if (number.isEmpty()) number = container.invoices.suggestNumber(accountId)
         numberFor = accountId
     }
@@ -151,6 +154,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
     val entries by remember(range) { vm.observeWorking(range) }.collectAsStateWithLifecycle(emptyList())
     val clientName = catalog.client(clientId)?.name
     val matches = { e: com.timewatch.shared.model.TimeEntry ->
+        (onlyIds == null || e.id in onlyIds.orEmpty()) &&
         (clientId == null || e.work.clientId == clientId) &&
             (projectId == null || e.work.projectId == projectId) &&
             (taskId == null || e.work.taskId == taskId) &&
@@ -162,7 +166,7 @@ fun InvoiceBuilder(onBack: () -> Unit) {
         (dates.minOrNull() ?: today) to (dates.maxOrNull() ?: today)
     }
     val sheet = remember(entries, now, catalog) { vm.timesheet(entries, now, catalog) }
-    val report = remember(sheet, from, to, clientId, projectId, taskId, status, periods, number) {
+    val report = remember(sheet, from, to, clientId, projectId, taskId, status, periods, number, onlyIds) {
         ReportBuilder.build(sheet, from, to, catalog, clientName, matches).copy(invoiceNumber = number.trim().ifEmpty { null })
     }
     // The line items and tax, with this report's time (taxed when the tax applies to time).
@@ -196,6 +200,16 @@ fun InvoiceBuilder(onBack: () -> Unit) {
         }
         // An invoice is for one company; shown only when there is more than one.
         item { com.timewatch.app.ui.components.CompanyFilterChip(allowAll = false) }
+        onlyIds?.let { ids ->
+            item {
+                FilterChip(
+                    selected = true,
+                    onClick = { onlyIds = null },
+                    label = { Text("Only the ${ids.size} ${if (ids.size == 1) "entry" else "entries"} picked on the calendar") },
+                    trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Use every matching entry", Modifier.size(18.dp)) },
+                )
+            }
+        }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ReportPeriod.entries) { p ->

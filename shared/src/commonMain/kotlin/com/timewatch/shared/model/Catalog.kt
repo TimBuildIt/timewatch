@@ -10,7 +10,24 @@ data class Client(
     val contact: ContactInfo = ContactInfo(),
     /** Kept, but left out of the Home screen's pickers. */
     val archived: Boolean = false,
+    val rateMode: RateMode = RateMode.Off,
+    /** The rates-list choice, kept while the own rate is used. */
+    val listRateId: String? = null,
 )
+
+/** Where a client's, project's or task's default rate comes from. */
+enum class RateMode {
+    /** No default rate here (a project or task then uses the one above it). */
+    Off,
+    /** A rate from the rates list. */
+    List,
+    /** Its own rate, set on the item itself. */
+    Own;
+
+    companion object {
+        fun of(name: String?): RateMode = entries.firstOrNull { it.name == name } ?: Off
+    }
+}
 
 /** Address, phone, email and notes, e.g. of a client (for invoices). */
 data class ContactInfo(val address: String = "", val phone: String = "", val email: String = "", val notes: String = "") {
@@ -25,10 +42,21 @@ data class Project(
     val deleted: Boolean,
     /** Kept, but left out of the Home screen's pickers. */
     val archived: Boolean = false,
+    val rateMode: RateMode = RateMode.Off,
+    val listRateId: String? = null,
 )
 
 /** A piece of work inside a project. [projectId] is null only for tasks from before tasks belonged to projects. */
-data class Task(val id: String, val projectId: String?, val name: String, val deleted: Boolean, val archived: Boolean = false)
+data class Task(
+    val id: String,
+    val projectId: String?,
+    val name: String,
+    val deleted: Boolean,
+    val archived: Boolean = false,
+    val defaultRateId: String? = null,
+    val rateMode: RateMode = RateMode.Off,
+    val listRateId: String? = null,
+)
 
 /**
  * Overtime rule of a [Rate]: worked time past [dailyMinutes] in a day or [weeklyMinutes] in a week
@@ -62,13 +90,27 @@ data class Rate(
     val hourlyCents: Long,
     val deleted: Boolean,
     val overtime: Overtime = Overtime.NONE,
-    /** Set for a client's own rate: edited on the client and left out of the rates list. */
+    /** Set for a client's own rate: edited on the client and listed apart from the shared rates. */
     val clientId: String? = null,
+    /** Set for a project's own rate. */
+    val projectId: String? = null,
+    /** Set for a task's own rate. */
+    val taskId: String? = null,
 ) {
+    /** An own rate of a client, project or task rather than one on the rates list. */
+    val isOwned: Boolean get() = clientId != null || projectId != null || taskId != null
+
     /** "Standard · $75.00/h", or just "$75.00/h" for an unnamed rate; "Client rate · $75.00/h" for a client's own. "+OT" when overtime is set. */
     fun label(currency: String): String {
         val amount = "${formatMoney(hourlyCents, currency)}/h"
-        val shownName = name.ifBlank { if (clientId != null) "Client rate" else "" }
+        val shownName = name.ifBlank {
+            when {
+                taskId != null -> "Task rate"
+                projectId != null -> "Project rate"
+                clientId != null -> "Client rate"
+                else -> ""
+            }
+        }
         val base = if (shownName.isBlank()) amount else "$shownName · $amount"
         return if (overtime.isConfigured) "$base +OT" else base
     }
@@ -100,13 +142,23 @@ data class Catalog(
     val activeProjects: List<Project> by lazy { projects.filterNot { it.deleted }.sortedBy { it.name.lowercase() } }
     val activeTasks: List<Task> by lazy { tasks.filterNot { it.deleted }.sortedBy { it.name.lowercase() } }
     /** The rates list: shared rates only, not clients' own rates. */
-    val activeRates: List<Rate> by lazy { rates.filter { !it.deleted && it.clientId == null }.sortedBy { it.hourlyCents } }
+    val activeRates: List<Rate> by lazy { rates.filter { !it.deleted && !it.isOwned }.sortedBy { it.hourlyCents } }
+    /** Own rates of clients, projects and tasks (shown apart on the Rates tab). */
+    val ownedRates: List<Rate> by lazy { rates.filter { !it.deleted && it.isOwned } }
 
     /** [clientId]'s own rate, if it has one. */
     fun clientRate(clientId: String?): Rate? = clientId?.let { id -> rates.firstOrNull { !it.deleted && it.clientId == id } }
 
-    /** Rates to pick from for work for [clientId]: its own rate first, then the rates list. */
-    fun ratesFor(clientId: String?): List<Rate> = listOfNotNull(clientRate(clientId)) + activeRates
+    fun projectRate(projectId: String?): Rate? = projectId?.let { id -> rates.firstOrNull { !it.deleted && it.projectId == id } }
+    fun taskRate(taskId: String?): Rate? = taskId?.let { id -> rates.firstOrNull { !it.deleted && it.taskId == id } }
+
+    /** Rates to pick from for this work: the task's, project's and client's own rates first, then the rates list. */
+    fun ratesFor(clientId: String?, projectId: String? = null, taskId: String? = null): List<Rate> =
+        listOfNotNull(taskRate(taskId), projectRate(projectId), clientRate(clientId)).distinctBy { it.id } + activeRates
+
+    /** The default rate for this work: the task's if it has one, else the project's, else the client's. */
+    fun defaultRateFor(clientId: String?, projectId: String?, taskId: String?): String? =
+        task(taskId)?.defaultRateId ?: project(projectId)?.defaultRateId ?: client(clientId)?.defaultRateId
     val activeMileageRates: List<MileageRate> by lazy { mileageRates.filterNot { it.deleted }.sortedBy { it.millsPerMile } }
 
     fun client(id: String?): Client? = id?.let(clientsById::get)
@@ -146,7 +198,7 @@ data class WorkSelection(
     fun withClient(id: String?, catalog: Catalog): WorkSelection {
         val project = catalog.project(projectId)
         val keepProject = project != null && (project.clientId == null || project.clientId == id)
-        val defaultRate = catalog.client(id)?.defaultRateId
+        val defaultRate = catalog.defaultRateFor(id, if (keepProject) projectId else null, if (keepProject) taskId else null)
         return copy(
             clientId = id,
             projectId = if (keepProject) projectId else null,
@@ -159,7 +211,7 @@ data class WorkSelection(
         val keepTask = catalog.task(taskId)?.let { it.projectId == null || it.projectId == id } == true
         val project = catalog.project(id) ?: return copy(projectId = null, taskId = if (keepTask) taskId else null)
         val clientId = project.clientId ?: clientId
-        val defaultRate = project.defaultRateId ?: catalog.client(clientId)?.defaultRateId
+        val defaultRate = catalog.defaultRateFor(clientId, project.id, if (keepTask) taskId else null)
         return copy(
             clientId = clientId,
             projectId = project.id,
@@ -172,7 +224,9 @@ data class WorkSelection(
     fun withTask(id: String?, catalog: Catalog): WorkSelection {
         val owner = catalog.task(id)?.projectId
         val base = if (owner != null && owner != projectId) withProject(owner, catalog) else this
-        return base.copy(taskId = id)
+        // A task with its own default rate wins over its project's and client's.
+        val taskRate = catalog.task(id)?.defaultRateId
+        return base.copy(taskId = id, rateId = taskRate ?: base.rateId)
     }
 
     fun withRate(id: String?): WorkSelection = copy(rateId = id)

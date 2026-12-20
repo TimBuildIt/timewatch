@@ -10,7 +10,10 @@ CREATE TABLE project (
     deleted_at INTEGER,
     pending_sync INTEGER NOT NULL DEFAULT 1,
     -- Added in schema v9: left out of the Home screen's pickers.
-    archived INTEGER NOT NULL DEFAULT 0
+    archived INTEGER NOT NULL DEFAULT 0,
+    -- Added in schema v10 (see migration 9).
+    rate_mode TEXT NOT NULL DEFAULT 'Off',
+    list_rate_id TEXT REFERENCES rate(id)
 );
 
 selectAll:
@@ -34,3 +37,10 @@ WHERE client_id = :clientId AND deleted_at IS NULL;
 
 setArchived:
 UPDATE project SET archived = :archived, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
+
+setRate:
+UPDATE project SET rate_mode = :rateMode, list_rate_id = :listRateId, default_rate_id = :defaultRateId, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
+
+updateInfo:
+UPDATE project SET client_id = :clientId, name = :name, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;

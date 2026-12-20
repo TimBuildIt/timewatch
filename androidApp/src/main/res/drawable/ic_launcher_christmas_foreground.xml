@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The stopwatch wearing a Santa hat (Christmas launcher icon). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- dial -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5"
+        android:pathData="M32,60a22,22 0 1,0 44,0a22,22 0 1,0 -44,0" />
+    <!-- hands -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M54,60L54,47M54,60L64,65" />
+    <!-- hat: dark red cone flopping right, white band and pom-pom -->
+    <path
+        android:fillColor="#8E0000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.5"
+        android:pathData="M38,40C39,28 48,20 58,21C66,22 72,28 73,36L69,35C66,30 63,32 68,40Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M35,37h38a3.5,3.5 0 0,1 0,7h-38a3.5,3.5 0 0,1 0,-7z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M68,36a5,5 0 1,0 10,0a5,5 0 1,0 -10,0" />
+</vector>

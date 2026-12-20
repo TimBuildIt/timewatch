@@ -2,6 +2,7 @@ package com.timewatch.app.ui.components
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.FloatingActionButton
@@ -26,7 +27,12 @@ fun AddFab(contentDescription: String, modifier: Modifier = Modifier, onClick: (
             containerColor = MaterialTheme.colorScheme.primary,
         ) { Icon(Icons.Filled.Add, contentDescription = contentDescription) }
         if (LocalHoliday.current == Holiday.Christmas) {
-            SantaHat(Modifier.align(Alignment.TopCenter).offset(x = 6.dp, y = (-26).dp).rotate(12f))
+            // Wider than the button, so the white band overlaps both sides a little and sits on its top edge.
+            SantaHat(
+                Modifier.matchParentSize().wrapContentSize(Alignment.TopCenter, unbounded = true)
+                    .offset(x = 4.dp, y = (-58).dp).rotate(6f),
+                width = 66.dp,
+            )
         }
     }
 }

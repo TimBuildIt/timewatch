@@ -52,6 +52,8 @@ class AppContainer(context: Context) {
 
     /** Id of an entry the app should open in the editor (set by the notification's Stop & edit). */
     val editRequests = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** Entries picked on the calendar to put on a new invoice (opens the invoice builder). */
+    val invoiceRequests = kotlinx.coroutines.flow.MutableStateFlow<InvoiceRequest?>(null)
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -136,3 +138,11 @@ class AppContainer(context: Context) {
         const val DATABASE_NAME = "timewatch.db"
     }
 }
+
+/** A new invoice for these entries: the builder starts on their dates and, when they share one, their client. */
+data class InvoiceRequest(
+    val entryIds: List<String>,
+    val clientId: String?,
+    val from: kotlinx.datetime.LocalDate,
+    val to: kotlinx.datetime.LocalDate,
+)

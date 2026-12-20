@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.timewatch.app.ui.CatalogViewModel
 import com.timewatch.app.ui.EntriesViewModel
 import com.timewatch.app.ui.Fmt
+import com.timewatch.app.ui.components.swipePages
 import com.timewatch.app.ui.appViewModel
 import com.timewatch.app.ui.components.EditTarget
 import com.timewatch.app.ui.components.EntryEditor
@@ -118,10 +119,21 @@ fun HomeScreen() {
             )
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatTile("Today", state.today, Modifier.weight(1f))
-                StatTile("This week", state.week, Modifier.weight(1f))
-                StatTile("This year", state.year, Modifier.weight(1f))
+            // Swipe sideways to step back (and forward again) a day, a week and a year at a time.
+            val shift by vm.shift.collectAsStateWithLifecycle()
+            val past by vm.shifted.collectAsStateWithLifecycle()
+            androidx.compose.foundation.layout.Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Each box swipes through its own periods.
+                    @androidx.compose.runtime.Composable fun Modifier.box(i: Int) = weight(1f).swipePages(onPrevious = { vm.shiftBy(i, -1) }, onNext = { vm.shiftBy(i, 1) })
+                    val p = past
+                    StatTile(if (shift[0] != 0 && p != null) Fmt.dayShort(p.day) else "Today", if (shift[0] != 0 && p != null) p.dayWorked else state.today, Modifier.box(0))
+                    StatTile(if (shift[1] != 0 && p != null) "Week of ${Fmt.monthDay(p.weekStart)}" else "This week", if (shift[1] != 0 && p != null) p.weekWorked else state.week, Modifier.box(1))
+                    StatTile(if (shift[2] != 0 && p != null) "${p.year}" else "This year", if (shift[2] != 0 && p != null) p.yearWorked else state.year, Modifier.box(2))
+                }
+                if (shift.any { it != 0 }) {
+                    androidx.compose.material3.TextButton(onClick = vm::resetShift, modifier = Modifier.align(Alignment.End)) { Text("Back to today") }
+                }
             }
         }
         item {
@@ -256,7 +268,7 @@ private fun Controls(
                     if (com.timewatch.app.ui.theme.LocalHoliday.current == com.timewatch.app.ui.theme.Holiday.Christmas) {
                         com.timewatch.app.ui.theme.SantaHat(
                             androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.TopEnd)
-                                .offset(x = 8.dp, y = (-22).dp).rotate(18f),
+                                .offset(x = 10.dp, y = (-29).dp).rotate(16f),
                         )
                     }
                 }

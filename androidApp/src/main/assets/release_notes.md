@@ -1,3 +1,16 @@
+## 0.15.0
+- Default rates on clients, projects and tasks: a "Default rate" switch, then "From rates list" or "Set here". Both choices are kept, and the most specific one wins (task, then project, then client)
+- A rate set on a client, project or task stays with it and doesn't appear on the Rates tab
+- Filters with a list to pick from (Client, Project, Task, …) have a search box at the top
+- When a rate changes, you can apply it to existing entries: not invoiced, invoiced, or all (color coded). From a client or project, this includes everything under it
+- Every list: pull it down for search and filter chips; long-press to select (left side picks one, right side picks a range)
+- Invoices tab: chips for date range, sort, company, client, status and type; select invoices to mark them paid or delete them
+- Calendar: a search icon next to Sort. Select entries and tap the Invoice button to make an invoice from them (you are warned if any are already invoiced)
+- Clients tab: a small arrow under each name. Tap the left side of a row for its details, the right side for its projects or tasks. Swipe sideways to switch tabs
+- Home: swipe the Today / This week / This year boxes to see earlier days, weeks and years
+- Backup: Export all, or Export company (pick companies, one file or separate files); one Import button works out which app a backup came from
+- The app icon is green, and red with a Santa hat at Christmas. The Santa hats sit better on the buttons
+
 ## 0.14.0
 - Invoices tab: Sort (newest, oldest, number, client, amount, unpaid first) and Show (all, unpaid, paid, invoices only, reports only, or one client) dropdowns
 - Reports (no dollar amounts) now get a number too and print as "Report 0003"; the list marks them "Report"

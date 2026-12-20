@@ -10,6 +10,7 @@ import com.timewatch.shared.model.MileageRate
 import com.timewatch.shared.model.Overtime
 import com.timewatch.shared.model.Project
 import com.timewatch.shared.model.Rate
+import com.timewatch.shared.model.RateMode
 import com.timewatch.shared.model.Task
 import com.timewatch.shared.model.TaxRate
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,25 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 import kotlin.coroutines.CoroutineContext
 import kotlin.uuid.Uuid
+
+/** Which existing entries a changed rate is copied onto (by billing status). */
+enum class ApplyRateTo(val label: String, val statuses: List<String>) {
+    Uninvoiced("Not invoiced", listOf("unbilled")),
+    Invoiced("Invoiced", listOf("invoiced")),
+    All("All, paid too", listOf("unbilled", "invoiced", "paid")),
+}
+
+/** A client's, project's or task's default rate as edited on it. */
+data class ItemRateEdit(
+    val mode: RateMode,
+    /** The rates-list choice (kept even while [mode] is not List). */
+    val listRateId: String?,
+    /** Its own rate per hour; null removes it. Kept even while [mode] is not Own. */
+    val ownCents: Long?,
+    val overtime: Overtime = Overtime.NONE,
+    /** Also copy a changed own rate onto existing unpaid entries with it. */
+    val applyToExisting: Boolean = false,
+)
 
 /** A client's own rate as edited on the client. [hourlyCents] null removes it. */
 data class ClientRateEdit(
@@ -56,15 +76,24 @@ class CatalogRepository(
     ) { clients, projects, tasks, rates, mileage ->
         Catalog(
             clients = clients.map {
-                Client(it.id, it.name, it.default_rate_id, it.deleted_at != null, ContactInfo(it.address, it.phone, it.email, it.notes), archived = it.archived != 0L)
+Client(
+                    it.id, it.name, it.default_rate_id, it.deleted_at != null, ContactInfo(it.address, it.phone, it.email, it.notes),
+                    archived = it.archived != 0L, rateMode = RateMode.of(it.rate_mode), listRateId = it.list_rate_id,
+                )
             },
-            projects = projects.map { Project(it.id, it.client_id, it.name, it.default_rate_id, it.deleted_at != null, archived = it.archived != 0L) },
-            tasks = tasks.map { Task(it.id, it.project_id, it.name, it.deleted_at != null, archived = it.archived != 0L) },
+            projects = projects.map {
+                Project(it.id, it.client_id, it.name, it.default_rate_id, it.deleted_at != null, archived = it.archived != 0L, rateMode = RateMode.of(it.rate_mode), listRateId = it.list_rate_id)
+            },
+            tasks = tasks.map {
+                Task(it.id, it.project_id, it.name, it.deleted_at != null, archived = it.archived != 0L, defaultRateId = it.default_rate_id, rateMode = RateMode.of(it.rate_mode), listRateId = it.list_rate_id)
+            },
             rates = rates.map {
                 Rate(
                     it.id, it.name, it.hourly_cents, it.deleted_at != null,
                     Overtime(it.overtime_daily_minutes?.toInt(), it.overtime_weekly_minutes?.toInt(), it.overtime_percent.toInt()),
                     clientId = it.client_id,
+                    projectId = it.project_id,
+                    taskId = it.task_id,
                 )
             },
             mileageRates = mileage.map { MileageRate(it.id, it.name, it.mills_per_mile, it.deleted_at != null) },
@@ -78,7 +107,10 @@ class CatalogRepository(
         db.clientQueries.selectAll(accountId).executeAsList()
             .firstOrNull { it.deleted_at == null && it.name.equals(clean, ignoreCase = true) }
             ?.let { return@write it.id }
-        newId().also { db.clientQueries.insert(it, accountId, clean, defaultRateId, now(), now()) }
+        newId().also {
+            db.clientQueries.insert(it, accountId, clean, defaultRateId, now(), now())
+            if (defaultRateId != null) db.clientQueries.setRate("List", defaultRateId, defaultRateId, now(), it)
+        }
     }
 
     /**
@@ -120,7 +152,105 @@ class CatalogRepository(
             else if (defaultRate != null && defaultRate == existing?.id) defaultRate = null
         }
         db.clientQueries.update(clean, defaultRate, now(), id)
+        val ownId = db.rateQueries.selectAll(accountId).executeAsList().firstOrNull { it.client_id == id && it.deleted_at == null }?.id
+        val mode = when { defaultRate == null -> RateMode.Off; defaultRate == ownId -> RateMode.Own; else -> RateMode.List }
+        db.clientQueries.setRate(mode.name, defaultRate.takeIf { mode == RateMode.List }, defaultRate, now(), id)
         contact?.let { c -> db.clientQueries.updateContact(c.address.trim(), c.phone.trim(), c.email.trim(), c.notes.trim(), now(), id) }
+    }
+
+    /** Name and contact details only; the rate is saved with [setItemRate]. */
+    suspend fun updateClientDetails(accountId: String, id: String, name: String, contact: ContactInfo) = write {
+        val clean = requireName(name)
+        if (db.clientQueries.selectAll(accountId).executeAsList()
+                .any { it.id != id && it.deleted_at == null && it.name.equals(clean, ignoreCase = true) }
+        ) throw TimeTrackingException("A client named \"$clean\" already exists.")
+        db.clientQueries.updateName(clean, now(), id)
+        db.clientQueries.updateContact(contact.address.trim(), contact.phone.trim(), contact.email.trim(), contact.notes.trim(), now(), id)
+    }
+
+    /** Name and client only; the rate is saved with [setItemRate]. */
+    suspend fun updateProjectDetails(accountId: String, id: String, name: String, clientId: String?) = write {
+        val clean = requireName(name)
+        if (db.projectQueries.selectAll(accountId).executeAsList().any {
+                it.id != id && it.deleted_at == null && it.client_id == clientId && it.name.equals(clean, ignoreCase = true)
+            }
+        ) throw TimeTrackingException("That client already has a project named \"$clean\".")
+        db.projectQueries.updateInfo(clientId, clean, now(), id)
+    }
+
+    /**
+     * The default rate of a client, project or task. Both the rates-list choice and the own rate are kept
+     * whichever is used; [ItemRateEdit.ownCents] null removes the own rate. The most specific one wins
+     * when working: task, then project, then client.
+     */
+    suspend fun setItemRate(accountId: String, kind: CatalogKind, id: String, edit: ItemRateEdit) = write {
+        val now = now()
+        if (edit.mode == RateMode.List && edit.listRateId == null) throw TimeTrackingException("Pick a rate from the list, or turn the default rate off.")
+        if (edit.mode == RateMode.Own && edit.ownCents == null) throw TimeTrackingException("Enter the rate per hour, or turn the default rate off.")
+        val existing = db.rateQueries.selectAll(accountId).executeAsList().firstOrNull { r ->
+            r.deleted_at == null && when (kind) {
+                CatalogKind.Client -> r.client_id == id
+                CatalogKind.Project -> r.project_id == id
+                CatalogKind.Task -> r.task_id == id
+            }
+        }
+        val o = edit.overtime
+        val ownId = when {
+            edit.ownCents == null -> { existing?.let { db.rateQueries.softDelete(now, it.id) }; null }
+            existing != null -> {
+                requireAmount(edit.ownCents); requireOvertime(o)
+                db.rateQueries.update(existing.name, edit.ownCents, o.dailyMinutes?.toLong(), o.weeklyMinutes?.toLong(), o.percent.toLong(), now, existing.id)
+                if (edit.applyToExisting) {
+                    db.timeEntryQueries.applyRate(edit.ownCents, o.dailyMinutes?.toLong(), o.weeklyMinutes?.toLong(), o.percent.toLong(), now, existing.id)
+                }
+                existing.id
+            }
+            else -> {
+                requireAmount(edit.ownCents); requireOvertime(o)
+                newId().also {
+                    db.rateQueries.insertOwned(
+                        it, accountId,
+                        id.takeIf { kind == CatalogKind.Client }, id.takeIf { kind == CatalogKind.Project }, id.takeIf { kind == CatalogKind.Task },
+                        edit.ownCents, o.dailyMinutes?.toLong(), o.weeklyMinutes?.toLong(), o.percent.toLong(), now, now,
+                    )
+                }
+            }
+        }
+        val effective = when (edit.mode) {
+            RateMode.Off -> null
+            RateMode.List -> edit.listRateId
+            RateMode.Own -> ownId
+        }
+        when (kind) {
+            CatalogKind.Client -> db.clientQueries.setRate(edit.mode.name, edit.listRateId, effective, now, id)
+            CatalogKind.Project -> db.projectQueries.setRate(edit.mode.name, edit.listRateId, effective, now, id)
+            CatalogKind.Task -> db.taskQueries.setRate(edit.mode.name, edit.listRateId, effective, now, id)
+        }
+    }
+
+    /**
+     * Puts the rate that applies to [id] (its own default, else the one above it) on all its existing entries
+     * with the chosen billing statuses, including entries in the projects and tasks under it.
+     */
+    suspend fun applyItemRate(accountId: String, kind: CatalogKind, id: String, to: ApplyRateTo) = write {
+        val clients = db.clientQueries.selectAll(accountId).executeAsList().associateBy { it.id }
+        val projects = db.projectQueries.selectAll(accountId).executeAsList().associateBy { it.id }
+        val tasks = db.taskQueries.selectAll(accountId).executeAsList().associateBy { it.id }
+        fun clientRate(c: String?) = clients[c]?.default_rate_id
+        fun projectRate(p: String?) = projects[p]?.let { it.default_rate_id ?: clientRate(it.client_id) }
+        val rateId = when (kind) {
+            CatalogKind.Client -> clientRate(id)
+            CatalogKind.Project -> projectRate(id)
+            CatalogKind.Task -> tasks[id]?.let { it.default_rate_id ?: projectRate(it.project_id) }
+        } ?: throw TimeTrackingException("There is no rate to apply. Turn the default rate on here or above.")
+        val r = db.rateQueries.selectById(rateId).executeAsOne()
+        val args = listOf(r.overtime_daily_minutes, r.overtime_weekly_minutes)
+        val now = now()
+        when (kind) {
+            CatalogKind.Client -> db.timeEntryQueries.applyRateToClient(rateId, r.hourly_cents, args[0], args[1], r.overtime_percent, now, id, to.statuses)
+            CatalogKind.Project -> db.timeEntryQueries.applyRateToProject(rateId, r.hourly_cents, args[0], args[1], r.overtime_percent, now, id, to.statuses)
+            CatalogKind.Task -> db.timeEntryQueries.applyRateToTask(rateId, r.hourly_cents, args[0], args[1], r.overtime_percent, now, id, to.statuses)
+        }
     }
 
     /** Also removes the client's projects and their tasks from the pickers. Existing entries keep their history. */
@@ -140,7 +270,10 @@ class CatalogRepository(
         db.projectQueries.selectAll(accountId).executeAsList()
             .firstOrNull { it.deleted_at == null && it.client_id == clientId && it.name.equals(clean, ignoreCase = true) }
             ?.let { return@write it.id }
-        newId().also { db.projectQueries.insert(it, accountId, clientId, clean, defaultRateId, now(), now()) }
+        newId().also {
+            db.projectQueries.insert(it, accountId, clientId, clean, defaultRateId, now(), now())
+            if (defaultRateId != null) db.projectQueries.setRate("List", defaultRateId, defaultRateId, now(), it)
+        }
     }
 
     suspend fun updateProject(accountId: String, id: String, name: String, clientId: String?, defaultRateId: String?) = write {
@@ -150,6 +283,7 @@ class CatalogRepository(
             }
         ) throw TimeTrackingException("That client already has a project named \"$clean\".")
         db.projectQueries.update(clientId, clean, defaultRateId, now(), id)
+        db.projectQueries.setRate(if (defaultRateId == null) "Off" else "List", defaultRateId, defaultRateId, now(), id)
     }
 
     /** Also removes the project's tasks from the pickers. */
@@ -381,7 +515,7 @@ class CatalogRepository(
      * were recorded with. With [applyToExisting] the change is also copied onto existing entries that use
      * this rate, except paid ones, which never change.
      */
-    suspend fun updateRate(id: String, name: String, hourlyCents: Long, overtime: Overtime = Overtime.NONE, applyToExisting: Boolean = false) = write {
+    suspend fun updateRate(id: String, name: String, hourlyCents: Long, overtime: Overtime = Overtime.NONE, applyToExisting: Boolean = false, applyTo: ApplyRateTo? = null) = write {
         requireAmount(hourlyCents)
         requireOvertime(overtime)
         val now = now()
@@ -389,7 +523,11 @@ class CatalogRepository(
             name.trim(), hourlyCents,
             overtime.dailyMinutes?.toLong(), overtime.weeklyMinutes?.toLong(), overtime.percent.toLong(), now, id,
         )
-        if (applyToExisting) {
+        if (applyTo != null) {
+            db.timeEntryQueries.applyRateWithStatus(
+                hourlyCents, overtime.dailyMinutes?.toLong(), overtime.weeklyMinutes?.toLong(), overtime.percent.toLong(), now, id, applyTo.statuses,
+            )
+        } else         if (applyToExisting) {
             db.timeEntryQueries.applyRate(
                 hourlyCents, overtime.dailyMinutes?.toLong(), overtime.weeklyMinutes?.toLong(), overtime.percent.toLong(), now, id,
             )

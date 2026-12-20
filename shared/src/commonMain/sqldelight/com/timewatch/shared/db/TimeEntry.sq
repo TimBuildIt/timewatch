@@ -175,3 +175,27 @@ WHERE id = :id;
 moveWork:
 UPDATE time_entry SET client_id = :clientId, project_id = :projectId, task_id = :taskId, updated_at = :updatedAt, pending_sync = 1
 WHERE id = :id;
+
+applyRateToClient:
+UPDATE time_entry
+SET rate_id = ?, hourly_rate_cents = ?, overtime_daily_minutes = ?, overtime_weekly_minutes = ?, overtime_percent = ?,
+    updated_at = ?, pending_sync = 1
+WHERE client_id = ? AND billing_status IN ? AND deleted_at IS NULL;
+
+applyRateToProject:
+UPDATE time_entry
+SET rate_id = ?, hourly_rate_cents = ?, overtime_daily_minutes = ?, overtime_weekly_minutes = ?, overtime_percent = ?,
+    updated_at = ?, pending_sync = 1
+WHERE project_id = ? AND billing_status IN ? AND deleted_at IS NULL;
+
+applyRateToTask:
+UPDATE time_entry
+SET rate_id = ?, hourly_rate_cents = ?, overtime_daily_minutes = ?, overtime_weekly_minutes = ?, overtime_percent = ?,
+    updated_at = ?, pending_sync = 1
+WHERE task_id = ? AND billing_status IN ? AND deleted_at IS NULL;
+
+applyRateWithStatus:
+UPDATE time_entry
+SET hourly_rate_cents = ?, overtime_daily_minutes = ?, overtime_weekly_minutes = ?, overtime_percent = ?,
+    updated_at = ?, pending_sync = 1
+WHERE rate_id = ? AND billing_status IN ? AND deleted_at IS NULL;

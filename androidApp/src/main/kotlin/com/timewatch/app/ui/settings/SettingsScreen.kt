@@ -218,12 +218,36 @@ private fun BackupPage(container: AppContainer) {
             if (container.runAction { container.backup.exportTo(uri) }) container.showMessage("Backup saved")
         }
     }
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> pendingImport = uri }
-    val timetrackerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    // Export company: the companies picked in the dialog, to one file or one file each (in a folder).
+    var companyDialog by remember { mutableStateOf(false) }
+    var exportIds by remember { mutableStateOf(listOf<String>()) }
+    val companyFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val ids = exportIds
+        if (uri != null && ids.isNotEmpty()) scope.launch {
+            if (container.runAction { container.backup.exportCompaniesTo(uri, ids) }) container.showMessage("Saved ${ids.size} ${if (ids.size == 1) "company" else "companies"}")
+        }
+    }
+    val companyFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        val ids = exportIds
+        if (tree != null && ids.isNotEmpty()) scope.launch {
+            if (container.runAction { container.backup.exportCompaniesSeparately(tree, ids) }) container.showMessage("Saved ${ids.size} ${if (ids.size == 1) "file" else "files"}")
+        }
+    }
+    // One Import button: the file's kind is detected, then the matching import runs.
+    var importInfo by remember { mutableStateOf(false) }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
-            var summary: String? = null
-            container.runAction { summary = container.backup.importTimetracker(uri).describe() }
-            summary?.let(container::showMessage)
+            var kind: com.timewatch.app.ImportKind? = null
+            container.runAction { kind = container.backup.detect(uri) }
+            when (kind) {
+                com.timewatch.app.ImportKind.Timewatch -> pendingImport = uri
+                com.timewatch.app.ImportKind.Timetracker -> {
+                    var summary: String? = null
+                    container.runAction { summary = container.backup.importTimetracker(uri).describe() }
+                    summary?.let(container::showMessage)
+                }
+                null -> Unit
+            }
         }
     }
     var wipeStep by remember { mutableStateOf(0) }
@@ -231,29 +255,33 @@ private fun BackupPage(container: AppContainer) {
     Section("Companies")
     CompaniesSection(container)
     HorizontalDivider()
-    Section("Export database")
-    Hint("Saves every record, client, project and rate to one file. Keep it somewhere safe, like cloud storage or a computer.")
-    Button(onClick = { exportLauncher.launch(container.backup.suggestedFileName()) }, shape = MaterialTheme.shapes.small) {
-        Icon(Icons.Filled.Download, contentDescription = null)
-        Spacer(Modifier.width(8.dp))
-        Text("Export database")
+    Section("Export")
+    Hint("Export all saves every company's records, clients, projects and rates to one file. Export company saves only the companies you pick. Keep the files somewhere safe, like cloud storage or a computer.")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { exportLauncher.launch(container.backup.suggestedFileName()) }, shape = MaterialTheme.shapes.small) {
+            Icon(Icons.Filled.Download, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Export all")
+        }
+        OutlinedButton(onClick = { companyDialog = true }, shape = MaterialTheme.shapes.small) {
+            Icon(Icons.Filled.Download, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Export company")
+        }
     }
     HorizontalDivider()
-    Section("Import database")
-    Hint("Replaces all data on this phone with a backup file. Your current data is saved inside the app first, then the app restarts.")
-    OutlinedButton(onClick = { importLauncher.launch(arrayOf("*/*")) }, shape = MaterialTheme.shapes.small) {
-        Icon(Icons.Filled.Upload, contentDescription = null)
-        Spacer(Modifier.width(8.dp))
-        Text("Import database")
+    Section("Import")
+    Hint("Pick a backup file. Timewatch works out which app it came from and imports it the right way.")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(onClick = { importLauncher.launch(arrayOf("*/*")) }, shape = MaterialTheme.shapes.small) {
+            Icon(Icons.Filled.Upload, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Import")
+        }
+        TextButton(onClick = { importInfo = true }) { Text("Supported apps") }
     }
-
-    HorizontalDivider()
-    Section("Import from Time Tracker")
-    Hint("Adds the clients, projects, entries and invoices from a Time Tracker app backup (timetracker_….db) to the active company. Nothing here is replaced, and importing the same file twice adds nothing.")
-    OutlinedButton(onClick = { timetrackerLauncher.launch(arrayOf("*/*")) }, shape = MaterialTheme.shapes.small) {
-        Icon(Icons.Filled.Upload, contentDescription = null)
-        Spacer(Modifier.width(8.dp))
-        Text("Import from Time Tracker")
+    com.timewatch.app.ImportKind.entries.forEach { k ->
+        Text("• ${k.app}: ${k.file}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     HorizontalDivider()
     Section("Wipe database")
@@ -292,6 +320,74 @@ private fun BackupPage(container: AppContainer) {
         )
     }
 
+    if (companyDialog) {
+        val companies by container.companies.collectAsStateWithLifecycle()
+        var picked by remember { mutableStateOf(listOf(container.workingAccountId.value)) }
+        var separate by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { companyDialog = false },
+            title = { Text("Export company") },
+            text = {
+                Column {
+                    companies.forEach { c ->
+                        Row(
+                            Modifier.fillMaxWidth().toggleable(c.id in picked, role = androidx.compose.ui.semantics.Role.Checkbox) { on ->
+                                picked = if (on) picked + c.id else picked - c.id
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.Checkbox(c.id in picked, onCheckedChange = null)
+                            Text(c.displayName, modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Separate files")
+                            Text(
+                                if (separate) "One file per company, in a folder you pick." else "All picked companies in one file.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        androidx.compose.material3.Switch(separate, { separate = it })
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = picked.isNotEmpty(), onClick = {
+                    companyDialog = false
+                    exportIds = picked
+                    if (separate) companyFolderLauncher.launch(null)
+                    else companyFileLauncher.launch(container.backup.suggestedFileName(picked.singleOrNull()?.let(container::companyName)))
+                }) { Text("Export") }
+            },
+            dismissButton = { TextButton(onClick = { companyDialog = false }) { Text("Cancel") } },
+        )
+    }
+    if (importInfo) {
+        AlertDialog(
+            onDismissRequest = { importInfo = false },
+            title = { Text("Supported apps") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    com.timewatch.app.ImportKind.entries.forEach { k ->
+                        Column {
+                            Text(k.app, style = MaterialTheme.typography.titleSmall)
+                            Text("File: ${k.file}", style = MaterialTheme.typography.bodySmall)
+                            Text(k.effect, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Text(
+                        "Android doesn't let apps look through your files on their own, so pick the file with Import. Its kind is detected for you.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { importInfo = false }) { Text("Close") } },
+        )
+    }
     pendingImport?.let { uri ->
         AlertDialog(
             onDismissRequest = { pendingImport = null },

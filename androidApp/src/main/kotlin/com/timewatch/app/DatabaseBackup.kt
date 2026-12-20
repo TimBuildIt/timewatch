@@ -28,6 +28,65 @@ class DatabaseBackup(private val context: Context, private val container: AppCon
         out.use { local.snapshotTo(it) }
     }
 
+    /**
+     * Saves only the chosen companies: a copy of the database with every other company's records removed.
+     * The file is an ordinary Timewatch backup.
+     */
+    suspend fun exportCompaniesTo(uri: Uri, accountIds: Collection<String>) = withContext(Dispatchers.IO) {
+        require(accountIds.isNotEmpty())
+        val copy = File(context.cacheDir, "company-export.db")
+        try {
+            copy.outputStream().use { local.snapshotTo(it) }
+            android.database.sqlite.SQLiteDatabase.openDatabase(copy.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { db ->
+                val keep = accountIds.joinToString(",") { "?" }
+                val args = accountIds.toTypedArray()
+                db.execSQL("PRAGMA foreign_keys = OFF")
+                db.beginTransaction()
+                try {
+                    db.execSQL("DELETE FROM time_pause WHERE entry_id NOT IN (SELECT id FROM time_entry WHERE account_id IN ($keep))", args)
+                    for (table in COMPANY_TABLES) db.execSQL("DELETE FROM $table WHERE account_id NOT IN ($keep)", args)
+                    db.execSQL("DELETE FROM server_account WHERE id NOT IN ($keep)", args)
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+                db.execSQL("VACUUM")
+            }
+            val out = context.contentResolver.openOutputStream(uri, "w") ?: throw IOException("Couldn't open the file to write.")
+            out.use { o -> copy.inputStream().use { it.copyTo(o) } }
+        } finally {
+            listOf("", "-wal", "-shm", "-journal").forEach { File(copy.path + it).delete() }
+        }
+    }
+
+    /** One file per company, created in the folder [tree] the user picked. */
+    suspend fun exportCompaniesSeparately(tree: Uri, accountIds: Collection<String>) {
+        val folder = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree))
+        for (id in accountIds) {
+            val name = suggestedFileName(container.companyName(id))
+            val file = withContext(Dispatchers.IO) {
+                android.provider.DocumentsContract.createDocument(context.contentResolver, folder, "application/octet-stream", name)
+            } ?: throw IOException("Couldn't create $name in that folder.")
+            exportCompaniesTo(file, listOf(id))
+        }
+    }
+
+    /** What kind of backup [uri] is, so one Import button can handle each. */
+    suspend fun detect(uri: Uri): ImportKind = withContext(Dispatchers.IO) {
+        val probe = File(context.cacheDir, "import-probe.db")
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: throw TimeTrackingException("Couldn't open that file.")
+            input.use { src -> probe.outputStream().use { src.copyTo(it) } }
+            when {
+                TimetrackerReader.isTimetrackerBackup(probe) -> ImportKind.Timetracker
+                runCatching { LocalDatabase.validateBackup(probe) }.isSuccess -> ImportKind.Timewatch
+                else -> throw TimeTrackingException("That file isn't a backup Timewatch can import. See the list of supported apps.")
+            }
+        } finally {
+            listOf("", "-wal", "-shm", "-journal").forEach { File(probe.path + it).delete() }
+        }
+    }
+
     /** Validates [uri], keeps a safety copy of the current data, swaps the file in and restarts the app. */
     suspend fun importFrom(uri: Uri) = withContext(Dispatchers.IO) {
         val dbFile = local.file
@@ -98,5 +157,16 @@ class DatabaseBackup(private val context: Context, private val container: AppCon
         Runtime.getRuntime().exit(0)
     }
 
-    fun suggestedFileName(): String = "timewatch-backup-${Clock.System.now().toString().substringBefore("T")}.db"
+    fun suggestedFileName(company: String? = null): String =
+        "timewatch-" + (company?.let { it.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-').lowercase().ifEmpty { "company" } + "-" } ?: "backup-") +
+            "${Clock.System.now().toString().substringBefore("T")}.db"
+}
+
+/** Tables whose rows belong to one company (by account_id). */
+private val COMPANY_TABLES = listOf("time_entry", "invoice_item", "invoice", "task", "project", "client", "rate", "mileage_rate", "tax_rate")
+
+/** The backups the Import button understands. */
+enum class ImportKind(val app: String, val file: String, val effect: String) {
+    Timewatch("Timewatch", "timewatch-….db (Export on this page)", "Replaces everything on this phone (your current data is saved first)."),
+    Timetracker("Time Tracker", "timetracker_….db (its Backup)", "Adds its clients, projects, entries and invoices to the active company. Importing twice adds nothing."),
 }

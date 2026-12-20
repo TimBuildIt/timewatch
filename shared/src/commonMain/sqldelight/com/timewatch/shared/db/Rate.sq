@@ -14,7 +14,10 @@ CREATE TABLE rate (
     overtime_weekly_minutes INTEGER CHECK (overtime_weekly_minutes IS NULL OR overtime_weekly_minutes >= 0),
     overtime_percent INTEGER NOT NULL DEFAULT 150 CHECK (overtime_percent >= 100),
     -- Added in schema v8: set for a client's own rate, which is edited on the client and left out of the rates list.
-    client_id TEXT REFERENCES client(id)
+    client_id TEXT REFERENCES client(id),
+    -- Added in schema v10: a project's or task's own rate.
+    project_id TEXT REFERENCES project(id),
+    task_id TEXT REFERENCES task(id)
 );
 
 -- Includes deleted rows so old entries can still show their names.
@@ -45,3 +48,8 @@ UPDATE rate SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync =
 
 moveToClient:
 UPDATE rate SET client_id = :clientId, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
+
+insertOwned:
+INSERT INTO rate (id, account_id, client_id, project_id, task_id, name, hourly_cents, overtime_daily_minutes, overtime_weekly_minutes,
+    overtime_percent, created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, NULL, 1);

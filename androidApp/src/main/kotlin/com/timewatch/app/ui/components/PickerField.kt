@@ -63,6 +63,7 @@ fun PickerField(
     addLabel: (String) -> String? = { "Add \"$it\"" },
     addHint: String = "",
     selectedId: String? = options.firstOrNull { it.label == selectedLabel }?.id,
+    enabled: Boolean = true,
 ) {
     val focus = LocalFocusManager.current
     var expanded by remember { mutableStateOf(false) }
@@ -111,6 +112,7 @@ fun PickerField(
             value = selectedLabel.orEmpty(),
             onValueChange = {},
             readOnly = true,
+            enabled = enabled,
             label = { Text(label, maxLines = 1) },
             placeholder = noneLabel?.let { { Text(it, maxLines = 1) } },
             singleLine = true,
@@ -123,12 +125,12 @@ fun PickerField(
                 .matchParentSize()
                 .padding(top = 8.dp)
                 .then(
-                    if (choices.size < 2) Modifier
+                    if (choices.size < 2 || !enabled) Modifier
                     else Modifier.swipeAdjust(index, 48.dp, { i, n -> (i + n).coerceIn(0, choices.lastIndex) }) { i ->
                         if (i != choices.indexOf(selectedId)) onSelect(choices[i])
                     },
                 )
-                .clickable(interactionSource = null, indication = null) { expanded = true },
+                .clickable(enabled = enabled, interactionSource = null, indication = null) { expanded = true },
         )
         DropdownMenu(
             expanded = expanded,

@@ -7,6 +7,7 @@ import com.timewatch.shared.data.TimeEntryRepository
 import com.timewatch.shared.data.createTimewatchDatabase
 import com.timewatch.shared.db.TimewatchDatabase
 import com.timewatch.shared.model.BillingStatus
+import com.timewatch.shared.model.RateMode
 import com.timewatch.shared.model.WorkSelection
 import com.timewatch.shared.money.RateInput
 import com.timewatch.shared.money.formatMoney
@@ -132,6 +133,69 @@ class CatalogTest {
         assertEquals(framing1, byId.getValue(e1).work.taskId) // same-named task: one Framing
         assertEquals("Trim", cat.task(byId.getValue(e2).work.taskId)!!.name)
         assertEquals(p1, byId.getValue(e2).work.projectId)
+    }
+
+    @Test
+    fun itemRatesKeepBothChoicesAndTheMostSpecificWins() = runTest {
+        val std = catalog.addRate(account, "Std", 5000)
+        val acme = catalog.addClient(account, "Acme")
+        val kitchen = catalog.addProject(account, "Kitchen", acme)
+        val framing = catalog.addTask(account, "Framing", kitchen)
+        val trim = catalog.addTask(account, "Trim", kitchen)
+        val k = com.timewatch.shared.data.CatalogKind.Client
+        val p = com.timewatch.shared.data.CatalogKind.Project
+        val t = com.timewatch.shared.data.CatalogKind.Task
+        // Client: own rate set, but the list rate is chosen; both are kept.
+        catalog.setItemRate(account, k, acme, com.timewatch.shared.data.ItemRateEdit(RateMode.List, std, 4000))
+        var cat = catalog.observe(account).first()
+        assertEquals(std, cat.client(acme)!!.defaultRateId)
+        assertEquals(4000, cat.clientRate(acme)!!.hourlyCents)
+        // Switching to Own uses the kept own rate; the list choice stays remembered.
+        catalog.setItemRate(account, k, acme, com.timewatch.shared.data.ItemRateEdit(RateMode.Own, std, 4000))
+        cat = catalog.observe(account).first()
+        assertEquals(cat.clientRate(acme)!!.id, cat.client(acme)!!.defaultRateId)
+        assertEquals(std, cat.client(acme)!!.listRateId)
+        // Off: no default, nothing lost.
+        catalog.setItemRate(account, k, acme, com.timewatch.shared.data.ItemRateEdit(RateMode.Off, std, 4000))
+        cat = catalog.observe(account).first()
+        assertEquals(null, cat.client(acme)!!.defaultRateId)
+        assertEquals(4000, cat.clientRate(acme)!!.hourlyCents)
+        catalog.setItemRate(account, k, acme, com.timewatch.shared.data.ItemRateEdit(RateMode.Own, std, 4000))
+        // Project and task own rates; the task wins, then the project, then the client.
+        catalog.setItemRate(account, p, kitchen, com.timewatch.shared.data.ItemRateEdit(RateMode.Own, null, 6000))
+        catalog.setItemRate(account, t, framing, com.timewatch.shared.data.ItemRateEdit(RateMode.Own, null, 7000))
+        cat = catalog.observe(account).first()
+        assertEquals(6000, cat.projectRate(kitchen)!!.hourlyCents)
+        assertEquals(cat.taskRate(framing)!!.id, cat.defaultRateFor(acme, kitchen, framing))
+        assertEquals(cat.projectRate(kitchen)!!.id, cat.defaultRateFor(acme, kitchen, trim))
+        assertEquals(cat.clientRate(acme)!!.id, cat.defaultRateFor(acme, null, null))
+        val work = WorkSelection().withClient(acme, cat).withProject(kitchen, cat).withTask(framing, cat)
+        assertEquals(cat.taskRate(framing)!!.id, work.rateId)
+        assertEquals(cat.projectRate(kitchen)!!.id, WorkSelection().withClient(acme, cat).withProject(kitchen, cat).withTask(trim, cat).rateId)
+        // Own rates are not on the rates list, but are offered for that work.
+        assertEquals(listOf(std), cat.activeRates.map { it.id })
+        assertEquals(4, cat.ratesFor(acme, kitchen, framing).size)
+        assertEquals("Task rate", cat.taskRate(framing)!!.label("\$").substringBefore(" ·"))
+    }
+
+    @Test
+    fun applyingAnItemRateReachesEverythingUnderItByStatus() = runTest {
+        val acme = catalog.addClient(account, "Acme")
+        val kitchen = catalog.addProject(account, "Kitchen", acme)
+        val framing = catalog.addTask(account, "Framing", kitchen)
+        val e1 = entries.addEntry(account, now - 5.hours, now - 4.hours, "", WorkSelection(acme, kitchen, framing, null))
+        val e2 = entries.addEntry(account, now - 4.hours, now - 3.hours, "", WorkSelection(acme, null, null, null))
+        val e3 = entries.addEntry(account, now - 3.hours, now - 2.hours, "", WorkSelection(acme, kitchen, null, null))
+        entries.setBillingStatus(listOf(e3), BillingStatus.Invoiced)
+        catalog.setItemRate(account, com.timewatch.shared.data.CatalogKind.Client, acme, com.timewatch.shared.data.ItemRateEdit(RateMode.Own, null, 3000))
+        catalog.applyItemRate(account, com.timewatch.shared.data.CatalogKind.Client, acme, com.timewatch.shared.data.ApplyRateTo.Uninvoiced)
+        var byId = entries.observeRange(account, everything).first().associateBy { it.id }
+        assertEquals(3000, byId.getValue(e1).hourlyRateCents) // in a task under the client
+        assertEquals(3000, byId.getValue(e2).hourlyRateCents)
+        assertEquals(null, byId.getValue(e3).hourlyRateCents) // invoiced: left alone
+        catalog.applyItemRate(account, com.timewatch.shared.data.CatalogKind.Project, kitchen, com.timewatch.shared.data.ApplyRateTo.Invoiced)
+        byId = entries.observeRange(account, everything).first().associateBy { it.id }
+        assertEquals(3000, byId.getValue(e3).hourlyRateCents) // project has no rate: the client's is used
     }
 
     @Test

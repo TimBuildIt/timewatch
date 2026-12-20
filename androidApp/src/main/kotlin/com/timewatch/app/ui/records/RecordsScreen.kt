@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.FilterAltOff
 import com.timewatch.shared.time.TimeRange
 import kotlinx.datetime.Instant
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -117,6 +119,9 @@ fun RecordsScreen() {
     var pickRange by remember { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(listOf<String>()) }
     var showAll by rememberSaveable { mutableStateOf(false) }
+    // The search icon beside Sort opens a search over notes, clients, projects and tasks.
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     /** A change to selected entries that include invoiced or paid ones: asks first. */
     var lockedAction by remember { mutableStateOf<LockedAction?>(null) }
     var bulkEditing by remember { mutableStateOf(false) }
@@ -149,9 +154,11 @@ fun RecordsScreen() {
         (clientFilter.isEmpty() || e.work.clientId in clientFilter) &&
             (projectFilter.isEmpty() || e.work.projectId in projectFilter) &&
             (taskFilter.isEmpty() || e.work.taskId in taskFilter) &&
-            (statusFilter.isEmpty() || e.billingStatus.name in statusFilter)
+            (statusFilter.isEmpty() || e.billingStatus.name in statusFilter) &&
+            (query.isBlank() || listOf(e.note, catalog.client(e.work.clientId)?.name, catalog.project(e.work.projectId)?.name, catalog.task(e.work.taskId)?.name)
+                .any { it?.contains(query.trim(), ignoreCase = true) == true })
     }
-    val dayTotals = remember(sheet, clientFilter, projectFilter, taskFilter, statusFilter) { sheet.dayTotals(matches) }
+    val dayTotals = remember(sheet, clientFilter, projectFilter, taskFilter, statusFilter, query) { sheet.dayTotals(matches) }
     val daily = remember(dayTotals) { dayTotals.mapValues { it.value.worked } }
 
     // "All" lists every matching entry; otherwise the selected days or the visible calendar period.
@@ -273,6 +280,44 @@ fun RecordsScreen() {
         else lockedAction = LockedAction(title, selectedIds, chosen.filter { it.billingStatus == BillingStatus.Unbilled }.map { it.id }, locked, action)
     }
 
+    // The Invoice button: the picked entries go to a new invoice (with a warning when some are invoiced already).
+    var invoiceWarning by remember { mutableStateOf<Int?>(null) }
+    val container = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.timewatch.app.TimewatchApp).container
+    fun sendToInvoice() {
+        val chosen = entries.filter { it.id in selectedIds && it.end != null }
+        if (chosen.isEmpty()) return
+        val accounts = chosen.map { it.accountId }.distinct()
+        if (accounts.size > 1) { container.showMessage("Pick entries from one company for an invoice"); return }
+        if (accounts.single() != container.workingAccountId.value) container.setCompanyFilter(accounts.single())
+        val days = chosen.map { periods.dateOf(it.start) }
+        container.invoiceRequests.value = com.timewatch.app.InvoiceRequest(
+            chosen.map { it.id }, chosen.map { it.work.clientId }.distinct().singleOrNull(), days.min(), days.max(),
+        )
+        selectedIds = emptyList()
+    }
+    fun invoiceSelected() {
+        val invoiced = entries.count { it.id in selectedIds && it.billingStatus != BillingStatus.Unbilled }
+        if (invoiced > 0) invoiceWarning = invoiced else sendToInvoice()
+    }
+    invoiceWarning?.let { n ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { invoiceWarning = null },
+            title = { Text("Already invoiced") },
+            text = { Text("$n of the selected ${if (n == 1) "entry is" else "entries are"} already on an invoice or paid. Putting ${if (n == 1) "it" else "them"} on a new invoice bills ${if (n == 1) "it" else "them"} twice.") },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    androidx.compose.material3.TextButton(onClick = { invoiceWarning = null; sendToInvoice() }) { Text("Invoice all anyway") }
+                    androidx.compose.material3.TextButton(onClick = {
+                        invoiceWarning = null
+                        selectedIds = entries.filter { it.id in selectedIds && it.billingStatus == BillingStatus.Unbilled }.map { it.id }
+                        sendToInvoice()
+                    }) { Text("Only those not invoiced") }
+                    androidx.compose.material3.TextButton(onClick = { invoiceWarning = null }) { Text("Cancel") }
+                }
+            },
+        )
+    }
+
     Column(Modifier.fillMaxSize()) {
     if (selecting) {
         SelectionBar(
@@ -281,6 +326,7 @@ fun RecordsScreen() {
             onSelectAll = { selectedIds = (selectedIds + listed.filter { it.end != null }.map { it.id }).distinct() },
             onEdit = { bulkEditing = true },
             onDelete = { confirmBulkDelete = true },
+            onInvoice = { invoiceSelected() },
         )
         Text(
             "Tap the left side of an entry to pick it, the right side to pick everything from the last one you tapped.",
@@ -362,8 +408,9 @@ fun RecordsScreen() {
             }
             // Row 1: date range (tap to pick it by hand) and sort.
             item {
+                Column {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -392,6 +439,24 @@ fun RecordsScreen() {
                         { name -> sort = SortOrder.entries.first { it.name == name } },
                         allLabel = null,
                     )
+                    FilterChip(
+                        selected = searching,
+                        onClick = { searching = !searching; if (!searching) query = "" },
+                        label = { Icon(Icons.Filled.Search, contentDescription = if (searching) "Close search" else "Search entries", modifier = Modifier.size(18.dp)) },
+                    )
+                }
+                if (searching) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("Search notes, clients, projects, tasks") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        trailingIcon = { IconButton(onClick = { query = ""; searching = false }) { Icon(Icons.Filled.Close, contentDescription = "Close search") } },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    )
+                }
                 }
             }
             // Row 2: filters (any number of each).
@@ -408,7 +473,7 @@ fun RecordsScreen() {
                     }
                     MultiFilterChip("Project", projectOptions, projectFilter) { projectFilter = it }
                     MultiFilterChip("Task", taskOptions, taskFilter) { taskFilter = it }
-                    MultiFilterChip("Status", BillingStatus.entries.map { PickerOption(it.name, it.label) }, statusFilter) { statusFilter = it }
+                    MultiFilterChip("Status", BillingStatus.entries.map { PickerOption(it.name, it.label) }, statusFilter, searchable = false) { statusFilter = it }
                     val filtered = clientFilter.isNotEmpty() || projectFilter.isNotEmpty() || taskFilter.isNotEmpty() || statusFilter.isNotEmpty()
                     IconButton(enabled = filtered, onClick = {
                         clientFilter = emptyList(); projectFilter = emptyList(); taskFilter = emptyList(); statusFilter = emptyList()

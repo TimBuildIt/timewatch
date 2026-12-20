@@ -13,7 +13,10 @@ CREATE TABLE client (
     email TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
     -- Added in schema v9: left out of the Home screen's pickers.
-    archived INTEGER NOT NULL DEFAULT 0
+    archived INTEGER NOT NULL DEFAULT 0,
+    -- Added in schema v10 (see migration 9): Off / List / Own, and the rates-list choice kept while Own is used.
+    rate_mode TEXT NOT NULL DEFAULT 'Off',
+    list_rate_id TEXT REFERENCES rate(id)
 );
 
 selectAll:
@@ -36,3 +39,10 @@ UPDATE client SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync
 
 setArchived:
 UPDATE client SET archived = :archived, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
+
+setRate:
+UPDATE client SET rate_mode = :rateMode, list_rate_id = :listRateId, default_rate_id = :defaultRateId, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
+
+updateName:
+UPDATE client SET name = :name, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;

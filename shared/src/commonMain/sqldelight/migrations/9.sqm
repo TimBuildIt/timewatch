@@ -1,0 +1,26 @@
+-- Schema v10: rates on clients, projects and tasks work the same way.
+-- rate_mode: Off (no default rate), List (list_rate_id, a rate from the rates list) or Own (the item's own
+-- rate, a rate row with client_id / project_id / task_id set). Both choices are kept while the other is used;
+-- default_rate_id stays the effective default so older code and sync keep working.
+ALTER TABLE client ADD COLUMN rate_mode TEXT NOT NULL DEFAULT 'Off';
+ALTER TABLE client ADD COLUMN list_rate_id TEXT REFERENCES rate(id);
+ALTER TABLE project ADD COLUMN rate_mode TEXT NOT NULL DEFAULT 'Off';
+ALTER TABLE project ADD COLUMN list_rate_id TEXT REFERENCES rate(id);
+ALTER TABLE task ADD COLUMN default_rate_id TEXT REFERENCES rate(id);
+ALTER TABLE task ADD COLUMN rate_mode TEXT NOT NULL DEFAULT 'Off';
+ALTER TABLE task ADD COLUMN list_rate_id TEXT REFERENCES rate(id);
+ALTER TABLE rate ADD COLUMN project_id TEXT REFERENCES project(id);
+ALTER TABLE rate ADD COLUMN task_id TEXT REFERENCES task(id);
+
+UPDATE client SET
+    rate_mode = CASE
+        WHEN default_rate_id IS NULL THEN 'Off'
+        WHEN default_rate_id IN (SELECT r.id FROM rate r WHERE r.client_id = client.id) THEN 'Own'
+        ELSE 'List' END,
+    list_rate_id = CASE
+        WHEN default_rate_id IN (SELECT r.id FROM rate r WHERE r.client_id = client.id) THEN NULL
+        ELSE default_rate_id END;
+
+UPDATE project SET
+    rate_mode = CASE WHEN default_rate_id IS NULL THEN 'Off' ELSE 'List' END,
+    list_rate_id = default_rate_id;

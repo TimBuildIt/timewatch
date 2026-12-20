@@ -157,4 +157,16 @@ Do not build the backend or complex synchronization before the basic local appli
 -Use brighter colors for buttons and things i don't like pastels
 -Support material colors and things
 
+### Lists
+
+Every list of items (clients, rates, invoices, entries, …) follows the same layout:
+
+- **Search and filters:** pulling the list down at its top reveals a search bar with filter/sort chips under it. The chips are styled like the calendar (Records) page's: date range, Sort, Company and multi-select chips such as Client, Project, Task and Status, with an X to clear. Each list uses the chips that make sense for it. A filter menu that lists things to pick from (clients, projects, tasks, …) has its own search box at the top; short fixed lists like Status don't.
+- **Exceptions:** Home has no search bar. On the calendar tab the search bar would sit above the calendar, so a search icon beside the Sort chip opens it instead.
+- **Selection:** a long press starts selecting. Then tapping the left side of a row picks or unpicks that row, and the right side picks every row from the last one tapped to this one. A bar at the top shows the count, Select all and the list's actions. When time entries are selected, that bar also has an Invoice button.
+- **Adding:** the square + button at the bottom right (FAB). It wears the Santa hat at Christmas.
+- **Trees** (clients › projects › tasks): a small arrow sits right after the row's counts text, under its name, and turns when the row is open. Tapping the left side of a row opens its details, and the right side opens its children.
+- **Tabs:** wherever a page has tabs across the top, swiping sideways also moves between them.
+- **Swipeable totals:** summary boxes for a period (Statistics, Home's Today / This week / This year) can be swiped sideways to step through periods.
+
 **Core priorities:** Reliable data, offline operation, independent company servers, self-hosting, cross-platform support, and long-term maintainability.

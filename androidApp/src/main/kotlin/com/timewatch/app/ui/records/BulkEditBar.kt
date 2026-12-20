@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -55,6 +56,7 @@ fun SelectionBar(
     onSelectAll: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onInvoice: (() -> Unit)? = null,
 ) {
     Surface(color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
@@ -62,6 +64,7 @@ fun SelectionBar(
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Clear selection") }
                 Text("$count selected", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 IconButton(onClick = onSelectAll) { Icon(Icons.Filled.SelectAll, contentDescription = "Select all shown") }
+                if (onInvoice != null) IconButton(onClick = onInvoice) { Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = "Invoice selected") }
                 IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, contentDescription = "Change client, project, rate or status") }
                 IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "Delete selected") }
             }
@@ -166,7 +169,7 @@ fun BulkEditDialog(
                     addLabel = { text -> if (projectKnown && projectId != null) "Add \"$text\"" else null },
                     addHint = "Pick one project first to add tasks",
                 ) { edit = edit.copy(taskId = Change.Set(it)) }
-                Field("Rate", catalog.ratesFor(if (clientKnown) clientId else null).map { PickerOption(it.id, it.label(currency)) }, rateKnown, rateId, catalog.rate(rateId)?.label(currency),
+                Field("Rate", catalog.ratesFor(if (clientKnown) clientId else null, if (projectKnown) projectId else null, if (taskKnown) taskId else null).map { PickerOption(it.id, it.label(currency)) }, rateKnown, rateId, catalog.rate(rateId)?.label(currency),
                     onAdd = { text ->
                         com.timewatch.shared.money.RateInput.parse(text)?.let { input ->
                             catalogVm.addRate(input, account = account) { id -> edit = edit.copy(rateId = Change.Set(id)) }

@@ -3,6 +3,9 @@ package com.timewatch.app.ui.components
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -24,8 +27,11 @@ fun FilterMenuChip(
     selectedId: String?,
     onSelect: (String?) -> Unit,
     allLabel: String? = "All",
+    /** A search box at the top of the menu (on by default for long lists). */
+    searchable: Boolean = options.size > 6,
 ) {
     var open by remember { mutableStateOf(false) }
+    var query by remember(open) { mutableStateOf("") }
     val choices: List<String?> = (if (allLabel != null) listOf<String?>(null) else emptyList()) + options.map { it.id }
     val index = choices.indexOf(selectedId).coerceAtLeast(0)
     val selected = options.firstOrNull { it.id == selectedId }
@@ -38,10 +44,11 @@ fun FilterMenuChip(
             trailingIcon = { ExpandArrow(open, Modifier.size(18.dp)) },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            if (allLabel != null) {
+            if (searchable) MenuSearch(query) { query = it }
+            if (allLabel != null && query.isBlank()) {
                 DropdownMenuItem(text = { Text(allLabel) }, onClick = { onSelect(null); open = false })
             }
-            options.forEach { option ->
+            options.filter { it.label.contains(query.trim(), ignoreCase = true) }.forEach { option ->
                 DropdownMenuItem(text = { Text(option.label) }, onClick = { onSelect(option.id); open = false })
             }
         }
@@ -57,9 +64,12 @@ fun MultiFilterChip(
     title: String,
     options: List<PickerOption>,
     selected: List<String>,
+    /** A search box at the top of the menu; off only for short fixed lists like Status. */
+    searchable: Boolean = true,
     onChange: (List<String>) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
+    var query by remember(open) { mutableStateOf("") }
     Box {
         FilterChip(
             selected = selected.isNotEmpty(),
@@ -70,8 +80,12 @@ fun MultiFilterChip(
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (options.isEmpty()) {
                 DropdownMenuItem(text = { Text("Nothing to filter by yet") }, enabled = false, onClick = {})
+            } else if (searchable) MenuSearch(query) { query = it }
+            val shown = options.filter { it.label.contains(query.trim(), ignoreCase = true) }
+            if (options.isNotEmpty() && shown.isEmpty()) {
+                DropdownMenuItem(text = { Text("Nothing matches") }, enabled = false, onClick = {})
             }
-            options.forEach { option ->
+            shown.forEach { option ->
                 val checked = option.id in selected
                 DropdownMenuItem(
                     leadingIcon = { Checkbox(checked = checked, onCheckedChange = null) },
@@ -85,4 +99,18 @@ fun MultiFilterChip(
             }
         }
     }
+}
+
+/** The search box at the top of a filter menu. */
+@Composable
+private fun MenuSearch(query: String, onChange: (String) -> Unit) {
+    androidx.compose.material3.OutlinedTextField(
+        value = query,
+        onValueChange = onChange,
+        placeholder = { Text("Search") },
+        leadingIcon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Search, contentDescription = null) },
+        singleLine = true,
+        shape = androidx.compose.material3.MaterialTheme.shapes.small,
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).width(260.dp),
+    )
 }
