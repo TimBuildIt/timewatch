@@ -26,6 +26,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
@@ -87,6 +90,7 @@ import com.timewatch.shared.model.Project
 import com.timewatch.shared.model.Rate
 import com.timewatch.shared.money.RateInput
 import com.timewatch.shared.money.formatMoney
+import com.timewatch.shared.time.formatHoursMinutes
 import com.timewatch.shared.money.parseMoneyToCents
 
 private enum class CatalogTab(val label: String) { Clients("Clients"), Rates("Rates"), Mileage("Mileage"), Tax("Tax") }
@@ -116,7 +120,6 @@ fun ProjectsScreen() {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val tab = CatalogTab.entries[pager.currentPage]
     var editing by remember { mutableStateOf<Editing?>(null) }
-    val stats = rememberCatalogStats(settingsVm, catalog)
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 16.dp)) { com.timewatch.app.ui.components.CompanyFilterChip(allowAll = false) }
@@ -127,7 +130,7 @@ fun ProjectsScreen() {
         }
         androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 0, key = { it }) { page ->
         when (CatalogTab.entries[page]) {
-            CatalogTab.Clients -> ClientTree(catalog, currency, vm, stats) { editing = it }
+            CatalogTab.Clients -> ClientTree(catalog, currency, vm, settingsVm) { editing = it }
             CatalogTab.Rates -> RateList(catalog, currency, vm) { editing = it }
             CatalogTab.Mileage -> MileageList(catalog, currency, vm) { editing = it }
             CatalogTab.Tax -> TaxList(catalog, vm) { editing = it }
@@ -151,8 +154,6 @@ fun ProjectsScreen() {
 /** How the client tree is ordered (clients, and the projects and tasks inside each). */
 private enum class TreeSort(val label: String) { Name("Name"), Hours("Most hours"), Billed("Most billed"), Unpaid("Most unpaid") }
 
-/** Archived items: shown, hidden, or only those. */
-private enum class ArchivedFilter(val label: String) { Show("Show archived"), Hide("Hide archived"), Only("Only archived") }
 
 /** One line of the flattened tree. [key] is "Kind:id" for selectable lines. */
 private sealed interface TreeLine {
@@ -166,14 +167,19 @@ private sealed interface TreeLine {
 }
 
 @Composable
-private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel, stats: CatalogStats, onEdit: (Editing) -> Unit) {
+private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel, settingsVm: EntriesViewModel, onEdit: (Editing) -> Unit) {
     // Tapping the left side of a line opens its details; the right side (with the arrow) its projects or tasks.
     var expanded by rememberSaveable { mutableStateOf(listOf<String>()) }
     var details by rememberSaveable { mutableStateOf(listOf<String>()) }
     var adding by remember { mutableStateOf(false) }
     val tools = rememberListTools("clients")
     var sort by rememberSaveable { mutableStateOf(TreeSort.Name) }
-    var archivedFilter by rememberSaveable { mutableStateOf(ArchivedFilter.Show) }
+    // Two checkboxes: which items show. Not archived only, to start with.
+    var showActive by rememberSaveable { mutableStateOf(true) }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
+    // The totals on each line: all time, or this year (plus anything still unpaid from before).
+    var yearToDate by rememberSaveable { mutableStateOf(false) }
+    val stats = rememberCatalogStats(settingsVm, catalog, yearToDate)
     val sel = rememberListSelection("clients")
     androidx.activity.compose.BackHandler(enabled = sel.active && com.timewatch.app.ui.LocalTabShown.current) { sel.clear() }
     fun toggle(id: String) { expanded = if (id in expanded) expanded - id else expanded + id }
@@ -181,11 +187,7 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
 
     // ---- Which lines are shown, in order.
     val searching = tools.query.isNotBlank()
-    fun keep(archived: Boolean) = when (archivedFilter) {
-        ArchivedFilter.Show -> true
-        ArchivedFilter.Hide -> !archived
-        ArchivedFilter.Only -> archived
-    }
+    fun keep(archived: Boolean) = if (archived) showArchived else showActive
     fun <T> sorted(items: List<T>, name: (T) -> String, st: (T) -> ItemStats): List<T> = when (sort) {
         TreeSort.Name -> items.sortedBy { name(it).lowercase() }
         TreeSort.Hours -> items.sortedByDescending { st(it).worked }
@@ -245,6 +247,27 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
             if (open) addTasks(shared, 1, !searching)
         }
     }
+    // What the scroll slider's popup says: the client for Name, else the line's own figure.
+    val scrollLabels: Map<Any, String> = run {
+        var client = ""
+        lines.mapNotNull { line ->
+            val st = when (line) {
+                is TreeLine.ClientLine -> { client = line.client.name; stats.byClient[line.client.id] }
+                is TreeLine.GroupLine -> { client = line.title; null }
+                is TreeLine.ProjectLine -> stats.byProject[line.project.id]
+                is TreeLine.TaskLine -> stats.byTask[line.task.id]
+                else -> null
+            } ?: ItemStats.EMPTY
+            val text = when (sort) {
+                TreeSort.Name -> client
+                TreeSort.Hours -> st.worked.formatHoursMinutes()
+                TreeSort.Billed -> formatMoney(st.amountCents, currency)
+                TreeSort.Unpaid -> formatMoney(st.unpaidCents, currency)
+            }
+            text.takeIf { it.isNotEmpty() }?.let { line.key to it }
+        }.toMap()
+    }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val order = lines.filter { it is TreeLine.ClientLine || it is TreeLine.ProjectLine || it is TreeLine.TaskLine }.map { it.key }
     // Selected items that still exist (one may have been combined away meanwhile).
     val picked = sel.ids.mapNotNull { k ->
@@ -256,7 +279,7 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
         }
         name?.let { PickedItem(kind, id, it) }
     }
-    val filtered = sort != TreeSort.Name || archivedFilter != ArchivedFilter.Show
+    val filtered = sort != TreeSort.Name || !showActive || showArchived
     if (filtered || searching) tools.shown = true
 
     /** Left: details (or pick it while selecting); right: open its children (or pick a range). */
@@ -267,13 +290,18 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
     Column(Modifier.fillMaxSize()) {
     if (sel.active) CatalogSelectionBar(picked, catalog, vm, onClose = { sel.clear() }, onSelectAll = { sel.addAll(order) })
     Box(Modifier.fillMaxSize()) {
-    LazyColumn(Modifier.pullToReveal(tools), contentPadding = PaddingValues(bottom = 88.dp)) {
+    LazyColumn(Modifier.pullToReveal(tools), state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
         if (tools.shown) item(key = "tools") {
-            ListToolsPanel(tools, "Search clients, projects and tasks", filtered, onClear = { sort = TreeSort.Name; archivedFilter = ArchivedFilter.Show }) {
+            ListToolsPanel(tools, "Search clients, projects and tasks", filtered, onClear = { sort = TreeSort.Name; showActive = true; showArchived = false }) {
                 FilterMenuChip("Sort", TreeSort.entries.map { PickerOption(it.name, it.label) }, sort.name, { n -> sort = TreeSort.valueOf(n!!) }, allLabel = null)
-                FilterMenuChip("Archived", ArchivedFilter.entries.map { PickerOption(it.name, it.label) }, archivedFilter.name.takeIf { archivedFilter != ArchivedFilter.Show }, { n ->
-                    archivedFilter = n?.let(ArchivedFilter::valueOf) ?: ArchivedFilter.Show
-                }, allLabel = "Show archived")
+                CheckChip("Not archived", showActive) { showActive = it }
+                CheckChip("Archived", showArchived) { showArchived = it }
+                androidx.compose.material3.FilterChip(
+                    selected = yearToDate,
+                    onClick = { yearToDate = !yearToDate },
+                    label = { Text(if (yearToDate) "Totals: This year" else "Totals: Lifetime", maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Filled.SwapHoriz, contentDescription = null, Modifier.size(18.dp)) },
+                )
             }
         }
         if (lines.isEmpty()) {
@@ -338,6 +366,7 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
             }
         }
     }
+        com.timewatch.app.ui.components.FastScroller(listState, Modifier.align(Alignment.TopEnd)) { scrollLabels[it] }
         if (!sel.active) com.timewatch.app.ui.components.AddFab("New client", Modifier.align(Alignment.BottomEnd).padding(16.dp), onClick = { adding = true })
     }
     }
@@ -434,7 +463,10 @@ private fun TreeRow(
                 )
                 val sub = listOfNotNull(if (archived) "Archived" else null, subtitle).joinToString("  ").ifEmpty { null }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    if (sub != null) Text(
+                        sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                    )
                     if (expanded != null) {
                         // As tall as the text beside it; points down while open.
                         Icon(
@@ -447,7 +479,18 @@ private fun TreeRow(
                 }
             }
             if (stats != null) StatsColumns(stats, currency)
-            Spacer(Modifier.width(12.dp))
+            if (expanded != null) {
+                // The big arrow at the end, as before; the right side of the line opens it.
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        if (expanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Spacer(Modifier.width(if (stats != null) 12.dp else 48.dp))
+            }
         }
         HorizontalDivider(Modifier.padding(start = indent(level)), color = MaterialTheme.colorScheme.surfaceVariant)
     }
@@ -570,6 +613,8 @@ private fun EditDialog(
     onDelete: () -> Unit,
     deleteWarning: String,
     onClose: () -> Unit,
+    /** False while something typed can't be saved; Save is greyed out instead of doing nothing. */
+    canSave: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     var confirm by remember { mutableStateOf(false) }
@@ -580,7 +625,8 @@ private fun EditDialog(
         confirmButton = {
             DialogButtonRow(onDelete = { confirm = true }) {
                 TextButton(onClick = onClose) { Text("Cancel") }
-                TextButton(onClick = onSave) { Text("Save") }
+                // Save always closes the dialog; the change is written in the background.
+                TextButton(enabled = canSave, onClick = { onSave(); onClose() }) { Text("Save") }
             }
         },
     )
@@ -612,6 +658,7 @@ private fun ClientDialog(id: String, catalog: Catalog, currency: String, vm: Cat
         onDelete = { vm.deleteClient(id) },
         deleteWarning = "\"${client.name}\", its projects and their tasks will be removed from the lists. Existing time entries keep them.",
         onClose = onClose,
+        canSave = rate.valid,
     ) {
         OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         rate.Content(catalog.activeRates, currency, fallback = null)
@@ -649,6 +696,7 @@ private fun ProjectDialog(id: String, catalog: Catalog, currency: String, vm: Ca
         onDelete = { vm.deleteProject(id) },
         deleteWarning = "\"${project.name}\" and its tasks will be removed from the lists. Existing time entries keep them.",
         onClose = onClose,
+        canSave = rate.valid,
     ) {
         OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         PickerField(
@@ -686,6 +734,7 @@ private fun TaskDialog(id: String, catalog: Catalog, currency: String, vm: Catal
         onDelete = { vm.deleteTask(id) },
         deleteWarning = "\"${task.name}\" will be removed from the lists. Existing time entries keep it.",
         onClose = onClose,
+        canSave = rate.valid,
     ) {
         OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         PickerField(
@@ -726,6 +775,7 @@ private fun RateDialog(id: String, catalog: Catalog, currency: String, vm: Catal
     EditDialog(
         title = "Edit rate",
         onSave = { if (cents != null && overtimeValid) vm.updateRate(id, RateInput(name, cents), overtime, applyTo, onClose) },
+        canSave = cents != null && overtimeValid,
         onDelete = { vm.deleteRate(id) },
         deleteWarning = "This rate will be removed from the lists. Existing time entries keep the amount they were recorded with.",
         onClose = onClose,
@@ -819,6 +869,7 @@ private fun MileageDialog(id: String, catalog: Catalog, currency: String, vm: Ca
     EditDialog(
         title = "Edit mileage rate",
         onSave = { if (mills != null) vm.updateMileageRate(id, MileageInput(name, mills), applyToExisting, onClose) },
+        canSave = mills != null,
         onDelete = { vm.deleteMileageRate(id) },
         deleteWarning = "This mileage rate will be removed from the lists. Existing entries keep the amount they were recorded with.",
         onClose = onClose,
@@ -886,6 +937,7 @@ private fun TaxDialog(id: String, catalog: Catalog, vm: CatalogViewModel, onClos
     EditDialog(
         title = "Edit tax rate",
         onSave = { if (pct != null) vm.updateTaxRate(id, TaxInput(name, pct), onClose) },
+        canSave = pct != null,
         onDelete = { vm.deleteTaxRate(id) },
         deleteWarning = "This tax rate will be removed from the lists. Invoices already made keep their tax.",
         onClose = onClose,
@@ -940,5 +992,22 @@ private fun <T : Any> NewAmountDialog(
         },
         confirmButton = { TextButton(onClick = { onAdd(name.trim(), value!!) }, enabled = value != null) { Text("Add") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** A filter chip that works as a checkbox. */
+@Composable
+private fun CheckChip(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    androidx.compose.material3.FilterChip(
+        selected = checked,
+        onClick = { onChange(!checked) },
+        label = { Text(label, maxLines = 1) },
+        leadingIcon = {
+            Icon(
+                if (checked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+        },
     )
 }

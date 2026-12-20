@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.timewatch.app.ui.components.PickerField
 import com.timewatch.app.ui.components.PickerOption
+import com.timewatch.app.ui.components.color
 import com.timewatch.shared.data.ItemRateEdit
 import com.timewatch.shared.model.Overtime
 import com.timewatch.shared.model.Rate
@@ -187,41 +188,25 @@ private fun parseHoursText(text: String): Result<Int?> {
  */
 @Composable
 fun ApplyRatePicker(value: com.timewatch.shared.data.ApplyRateTo?, recursive: Boolean, onChange: (com.timewatch.shared.data.ApplyRateTo?) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    fun colors(v: com.timewatch.shared.data.ApplyRateTo?): List<androidx.compose.ui.graphics.Color> = when (v) {
-        null -> emptyList()
-        com.timewatch.shared.data.ApplyRateTo.Uninvoiced -> listOf(com.timewatch.app.ui.theme.StatusColors.Unbilled)
-        com.timewatch.shared.data.ApplyRateTo.Invoiced -> listOf(com.timewatch.app.ui.theme.StatusColors.Invoiced)
-        com.timewatch.shared.data.ApplyRateTo.All -> listOf(
-            com.timewatch.app.ui.theme.StatusColors.Unbilled, com.timewatch.app.ui.theme.StatusColors.Invoiced, com.timewatch.app.ui.theme.StatusColors.Paid,
-        )
-    }
-    @Composable
-    fun Swatches(v: com.timewatch.shared.data.ApplyRateTo?) {
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            colors(v).forEach { c -> androidx.compose.foundation.layout.Box(Modifier.padding(end = 2.dp).then(Modifier.size14()).background(c)) }
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val picked = com.timewatch.shared.model.BillingStatus.entries.filter { value?.statuses?.contains(it.dbValue) == true }
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
         Text("Apply the rate to existing entries", style = MaterialTheme.typography.titleSmall)
-        androidx.compose.foundation.layout.Box {
-            androidx.compose.material3.OutlinedButton(
-                onClick = { open = true },
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth(),
+        // One checkbox per status; each name is written in its status color. None checked: nothing changes.
+        com.timewatch.shared.model.BillingStatus.entries.forEach { status ->
+            val checked = status in picked
+            Row(
+                Modifier.fillMaxWidth().toggleable(checked, role = androidx.compose.ui.semantics.Role.Checkbox) { on ->
+                    onChange(com.timewatch.shared.data.ApplyRateTo.of(if (on) picked + status else picked - status))
+                },
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Swatches(value)
-                Text(value?.label ?: "Don't change existing entries", modifier = Modifier.weight(1f).padding(start = 8.dp))
-                com.timewatch.app.ui.components.ExpandArrow(open)
-            }
-            androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }) {
-                (listOf<com.timewatch.shared.data.ApplyRateTo?>(null) + com.timewatch.shared.data.ApplyRateTo.entries).forEach { v ->
-                    androidx.compose.material3.DropdownMenuItem(
-                        leadingIcon = { Swatches(v) },
-                        text = { Text(v?.label ?: "Don't change existing entries") },
-                        onClick = { onChange(v); open = false },
-                    )
-                }
+                androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = null)
+                Text(
+                    status.label,
+                    color = status.color(),
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 8.dp),
+                )
             }
         }
         Text(
@@ -232,5 +217,3 @@ fun ApplyRatePicker(value: com.timewatch.shared.data.ApplyRateTo?, recursive: Bo
         )
     }
 }
-
-private fun Modifier.size14(): Modifier = this.then(Modifier.size(14.dp))

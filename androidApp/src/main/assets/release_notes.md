@@ -1,3 +1,18 @@
+## 1.0.0-rc1
+- First release candidate for 1.0
+- Every long list has a scroll slider at the right edge while you scroll. Hold it and it grows and shows where you are, in the list's sort (a date, a name, an amount); drag it to jump through the list
+- The calendar slides to the next or previous week, month or year as you swipe, following your finger
+- Selection pencil on the Clients tab: Delete, with a confirmation
+- Clients tab: the big arrow at the end of each row is back, next to the small one under the name
+- Clients tab: pull down for a Totals button that switches the figures between lifetime and this year. This year still includes anything unpaid from earlier years
+- Clients tab: the Archived filter is two checkboxes, Not archived (on) and Archived (off)
+- Invoices tab: Project and Task filters
+- Home: tap a box you swiped back to return it to today (the "Back to today" link is gone)
+- Backup: "Supported apps" is a small link under the Import button. Importing skips entries that are already here, so nothing is duplicated
+- Applying a changed rate to existing entries: checkboxes for Not invoiced, Invoiced and Paid, each written in its color
+- Save always closes its window; when something typed can't be saved, Save is greyed out
+- Filters only offer what is in view: on the calendar, the clients, projects, tasks and statuses of the entries in the days shown; on Invoices, those of the invoices in the date range. Each filter also narrows the ones to its right
+
 ## 0.15.0
 - Default rates on clients, projects and tasks: a "Default rate" switch, then "From rates list" or "Set here". Both choices are kept, and the most specific one wins (task, then project, then client)
 - A rate set on a client, project or task stays with it and doesn't appear on the Rates tab

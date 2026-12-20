@@ -11,6 +11,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
@@ -48,10 +49,11 @@ private fun plural(kind: CatalogKind, n: Int) = kind.label.lowercase() + if (n =
 private sealed interface SelectionAction {
     data object Combine : SelectionAction
     data class Convert(val to: CatalogKind) : SelectionAction
+    data object Delete : SelectionAction
 }
 
 /**
- * Shown while rows are selected: count, and a pencil with archive / combine / convert.
+ * Shown while rows are selected: count, and a pencil with archive / combine / convert / delete.
  * Combining and converting need rows of one type.
  */
 @Composable
@@ -95,6 +97,12 @@ fun CatalogSelectionBar(picked: List<PickedItem>, catalog: Catalog, vm: CatalogV
                                 onClick = { menu = false; action = SelectionAction.Convert(to) },
                             )
                         }
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Delete…", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { menu = false; action = SelectionAction.Delete },
+                        )
                     }
                 }
             }
@@ -115,6 +123,22 @@ fun CatalogSelectionBar(picked: List<PickedItem>, catalog: Catalog, vm: CatalogV
             action = null
             vm.convert(kind, picked.map { it.id }, a.to, parent, onClose)
         }
+        SelectionAction.Delete -> com.timewatch.app.ui.components.ConfirmDeleteDialog(
+            "Delete ${picked.size} ${kind?.let { plural(it, picked.size) } ?: "items"}?",
+            "Clients take their projects and tasks with them, projects their tasks. They are removed from the lists; existing time entries and invoices keep them.",
+            onConfirm = {
+                action = null
+                picked.forEach { p ->
+                    when (p.kind) {
+                        CatalogKind.Client -> vm.deleteClient(p.id)
+                        CatalogKind.Project -> vm.deleteProject(p.id)
+                        CatalogKind.Task -> vm.deleteTask(p.id)
+                    }
+                }
+                onClose()
+            },
+            onDismiss = { action = null },
+        )
         null -> Unit
     }
 }

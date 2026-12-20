@@ -79,7 +79,7 @@ fun MultiFilterChip(
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (options.isEmpty()) {
-                DropdownMenuItem(text = { Text("Nothing to filter by yet") }, enabled = false, onClick = {})
+                DropdownMenuItem(text = { Text("Nothing here to filter by") }, enabled = false, onClick = {})
             } else if (searchable) MenuSearch(query) { query = it }
             val shown = options.filter { it.label.contains(query.trim(), ignoreCase = true) }
             if (options.isNotEmpty() && shown.isEmpty()) {

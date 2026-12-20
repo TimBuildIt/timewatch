@@ -22,10 +22,16 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.uuid.Uuid
 
 /** Which existing entries a changed rate is copied onto (by billing status). */
-enum class ApplyRateTo(val label: String, val statuses: List<String>) {
-    Uninvoiced("Not invoiced", listOf("unbilled")),
-    Invoiced("Invoiced", listOf("invoiced")),
-    All("All, paid too", listOf("unbilled", "invoiced", "paid")),
+data class ApplyRateTo(val statuses: List<String>) {
+    companion object {
+        val Uninvoiced = ApplyRateTo(listOf("unbilled"))
+        val Invoiced = ApplyRateTo(listOf("invoiced"))
+        val All = ApplyRateTo(listOf("unbilled", "invoiced", "paid"))
+
+        /** Null when nothing is picked (existing entries stay as they are). */
+        fun of(statuses: Collection<com.timewatch.shared.model.BillingStatus>): ApplyRateTo? =
+            statuses.takeIf { it.isNotEmpty() }?.let { s -> ApplyRateTo(s.sortedBy { it.ordinal }.map { it.dbValue }) }
+    }
 }
 
 /** A client's, project's or task's default rate as edited on it. */

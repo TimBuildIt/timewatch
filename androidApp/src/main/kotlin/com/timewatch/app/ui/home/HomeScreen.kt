@@ -1,5 +1,6 @@
 package com.timewatch.app.ui.home
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -119,20 +120,19 @@ fun HomeScreen() {
             )
         }
         item {
-            // Swipe sideways to step back (and forward again) a day, a week and a year at a time.
+            // Swipe sideways to step back (and forward again) a day, a week and a year at a time; tap a box to come back to now.
             val shift by vm.shift.collectAsStateWithLifecycle()
             val past by vm.shifted.collectAsStateWithLifecycle()
             androidx.compose.foundation.layout.Column {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Each box swipes through its own periods.
-                    @androidx.compose.runtime.Composable fun Modifier.box(i: Int) = weight(1f).swipePages(onPrevious = { vm.shiftBy(i, -1) }, onNext = { vm.shiftBy(i, 1) })
+                    @androidx.compose.runtime.Composable fun Modifier.box(i: Int) = weight(1f)
+                        .swipePages(onPrevious = { vm.shiftBy(i, -1) }, onNext = { vm.shiftBy(i, 1) })
+                        .clickable(enabled = shift[i] != 0, onClickLabel = "Back to now") { vm.shiftBy(i, -shift[i]) }
                     val p = past
                     StatTile(if (shift[0] != 0 && p != null) Fmt.dayShort(p.day) else "Today", if (shift[0] != 0 && p != null) p.dayWorked else state.today, Modifier.box(0))
                     StatTile(if (shift[1] != 0 && p != null) "Week of ${Fmt.monthDay(p.weekStart)}" else "This week", if (shift[1] != 0 && p != null) p.weekWorked else state.week, Modifier.box(1))
                     StatTile(if (shift[2] != 0 && p != null) "${p.year}" else "This year", if (shift[2] != 0 && p != null) p.yearWorked else state.year, Modifier.box(2))
-                }
-                if (shift.any { it != 0 }) {
-                    androidx.compose.material3.TextButton(onClick = vm::resetShift, modifier = Modifier.align(Alignment.End)) { Text("Back to today") }
                 }
             }
         }

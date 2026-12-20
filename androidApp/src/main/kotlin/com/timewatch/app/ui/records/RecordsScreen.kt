@@ -193,6 +193,22 @@ fun RecordsScreen() {
             .sortedBy { it.title?.lowercase() }
     }
 
+    // What the scroll slider's popup says for each line, following the sort.
+    val scrollLabels: Map<Any, String> = remember(sections, sort) {
+        buildMap {
+            sections.forEach { s ->
+                val day = s.key.removePrefix("d").takeIf { s.key.startsWith("d") }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                fun label(e: TimeEntry?): String? = when (sort) {
+                    SortOrder.Newest, SortOrder.Oldest -> day?.let(Fmt::date)
+                    SortOrder.Longest -> e?.let { workedInList(it).formatHm() }
+                    SortOrder.ByClient -> s.title
+                }
+                label(null)?.let { put("h-${s.key}", it) }
+                s.entries.forEach { e -> label(e)?.let { put("${s.key}-${e.id}", it) } }
+            }
+        }
+    }
+
     fun select(from: LocalDate?, to: LocalDate?) {
         showAll = false
         selStart = from?.toString()
@@ -241,12 +257,25 @@ fun RecordsScreen() {
     }
 
     // Options for the filters narrow down as clients / projects are picked.
-    val projectOptions = catalog.activeProjects
-        .filter { clientFilter.isEmpty() || it.clientId in clientFilter }
+    // Filter choices: only what occurs in the entries of the days shown (selected days, the visible period, or
+    // All), narrowed by the filters to their left. Anything already picked stays so it can be unpicked.
+    val inRange = remember(sheet, listFrom, listToExclusive) { sheet.entries(listFrom, listToExclusive) }
+    val clientOptions = (inRange.mapNotNull { it.work.clientId } + clientFilter).distinct()
+        .mapNotNull { id -> catalog.client(id)?.let { PickerOption(id, it.name) } }
+        .sortedBy { it.label.lowercase() }
+    val forProjects = inRange.filter { clientFilter.isEmpty() || it.work.clientId in clientFilter }
+    val projectOptions = (forProjects.mapNotNull { it.work.projectId } + projectFilter).distinct()
+        .mapNotNull { id -> catalog.project(id) }
         .map { p -> PickerOption(p.id, catalog.client(p.clientId)?.let { "${p.name} · ${it.name}" } ?: p.name) }
-    val taskOptions = catalog.activeTasks
-        .filter { t -> (projectFilter.isEmpty() || t.projectId == null || t.projectId in projectFilter) && (t.projectId == null || projectOptions.any { it.id == t.projectId }) }
+        .sortedBy { it.label.lowercase() }
+    val forTasks = forProjects.filter { projectFilter.isEmpty() || it.work.projectId in projectFilter }
+    val taskOptions = (forTasks.mapNotNull { it.work.taskId } + taskFilter).distinct()
+        .mapNotNull { id -> catalog.task(id) }
         .map { t -> PickerOption(t.id, catalog.project(t.projectId)?.let { "${t.name} · ${it.name}" } ?: t.name) }
+        .sortedBy { it.label.lowercase() }
+    val statusOptions = BillingStatus.entries
+        .filter { s -> s.name in statusFilter || forTasks.any { (taskFilter.isEmpty() || it.work.taskId in taskFilter) && it.billingStatus == s } }
+        .map { PickerOption(it.name, it.label) }
 
     val listState = rememberLazyListState()
     // A blank space at the end, just tall enough that the date row and filters can always be scrolled to the top.
@@ -376,11 +405,17 @@ fun RecordsScreen() {
             }
             item {
                 Column {
-                Box(Modifier.swipePages(onPrevious = { shift(false) }, onNext = { shift(true) })) {
-                when (mode) {
-                    CalendarMode.Week -> WeekCalendar(visibleFrom, days)
-                    CalendarMode.Month -> MonthCalendar(visibleFrom, days)
-                    CalendarMode.Year -> YearCalendar(visibleFrom.year, days) { month ->
+                // Follows the finger and slides to the next week / month / year.
+                com.timewatch.app.ui.components.SlidingPages(
+                    page = mode to visibleFrom,
+                    compare = { new, old -> if (new.first != old.first) 0 else new.second.compareTo(old.second) },
+                    onPrevious = { shift(false) },
+                    onNext = { shift(true) },
+                ) { (pageMode, pageFrom) ->
+                when (pageMode) {
+                    CalendarMode.Week -> WeekCalendar(pageFrom, days)
+                    CalendarMode.Month -> MonthCalendar(pageFrom, days)
+                    CalendarMode.Year -> YearCalendar(pageFrom.year, days) { month ->
                         anchor = month
                         mode = CalendarMode.Month
                     }
@@ -466,14 +501,14 @@ fun RecordsScreen() {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     com.timewatch.app.ui.components.CompanyFilterChip()
-                    MultiFilterChip("Client", catalog.activeClients.map { PickerOption(it.id, it.name) }, clientFilter) { picked ->
+                    MultiFilterChip("Client", clientOptions, clientFilter) { picked ->
                         clientFilter = picked
                         val validProjects = catalog.activeProjects.filter { picked.isEmpty() || it.clientId in picked }.map { it.id }
                         projectFilter = projectFilter.filter { it in validProjects }
                     }
                     MultiFilterChip("Project", projectOptions, projectFilter) { projectFilter = it }
                     MultiFilterChip("Task", taskOptions, taskFilter) { taskFilter = it }
-                    MultiFilterChip("Status", BillingStatus.entries.map { PickerOption(it.name, it.label) }, statusFilter, searchable = false) { statusFilter = it }
+                    MultiFilterChip("Status", statusOptions, statusFilter, searchable = false) { statusFilter = it }
                     val filtered = clientFilter.isNotEmpty() || projectFilter.isNotEmpty() || taskFilter.isNotEmpty() || statusFilter.isNotEmpty()
                     IconButton(enabled = filtered, onClick = {
                         clientFilter = emptyList(); projectFilter = emptyList(); taskFilter = emptyList(); statusFilter = emptyList()
@@ -551,6 +586,7 @@ fun RecordsScreen() {
             }
             item(key = "filler") { Spacer(if (measuredFor !== listedKey) Modifier.fillParentMaxHeight() else Modifier.height(with(density) { fillerPx.toDp() })) }
         }
+        com.timewatch.app.ui.components.FastScroller(listState, Modifier.align(Alignment.TopEnd)) { scrollLabels[it] }
         if (!selecting) com.timewatch.app.ui.components.AddFab("Add entry", Modifier.align(Alignment.BottomEnd).padding(16.dp), onClick = { editing = EditTarget.New })
     }
     }

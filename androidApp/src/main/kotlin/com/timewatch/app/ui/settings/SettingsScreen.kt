@@ -271,15 +271,19 @@ private fun BackupPage(container: AppContainer) {
     }
     HorizontalDivider()
     Section("Import")
-    Hint("Pick a backup file. Timewatch works out which app it came from and imports it the right way.")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = { importLauncher.launch(arrayOf("*/*")) }, shape = MaterialTheme.shapes.small) {
-            Icon(Icons.Filled.Upload, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Import")
-        }
-        TextButton(onClick = { importInfo = true }) { Text("Supported apps") }
+    Hint("Pick a backup file. Timewatch works out which app it came from and imports it the right way. Entries that are already here aren't imported again.")
+    Button(onClick = { importLauncher.launch(arrayOf("*/*")) }, shape = MaterialTheme.shapes.small) {
+        Icon(Icons.Filled.Upload, contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text("Import")
     }
+    // A small link under the button, so it doesn't look like a second button.
+    Text(
+        "Supported apps ›",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.clickable { importInfo = true }.padding(vertical = 6.dp),
+    )
     com.timewatch.app.ImportKind.entries.forEach { k ->
         Text("• ${k.app}: ${k.file}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -379,7 +383,7 @@ private fun BackupPage(container: AppContainer) {
                         }
                     }
                     Text(
-                        "Android doesn't let apps look through your files on their own, so pick the file with Import. Its kind is detected for you.",
+                        "Entries that are already here aren't imported again, so importing the same file twice won't make duplicates.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

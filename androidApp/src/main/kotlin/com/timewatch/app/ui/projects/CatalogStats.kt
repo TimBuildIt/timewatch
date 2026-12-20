@@ -38,6 +38,7 @@ import com.timewatch.shared.pay.Timesheet
 import com.timewatch.shared.time.TimeRange
 import com.timewatch.shared.time.formatHoursMinutes
 import kotlinx.datetime.Instant
+import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Duration
 
 /**
@@ -116,15 +117,26 @@ data class CatalogStats(
 
 private val ALL_TIME = TimeRange(Instant.parse("1970-01-01T00:00:00Z"), Instant.parse("2200-01-01T00:00:00Z"))
 
+/**
+ * With [yearToDate], only this year's work and invoices count, plus anything from earlier years that is
+ * still unpaid (so money owed never drops out of view).
+ */
 @Composable
-fun rememberCatalogStats(vm: EntriesViewModel, catalog: Catalog): CatalogStats {
+fun rememberCatalogStats(vm: EntriesViewModel, catalog: Catalog, yearToDate: Boolean = false): CatalogStats {
     val container = (LocalContext.current.applicationContext as TimewatchApp).container
     val entries by remember { vm.observeWorking(ALL_TIME) }.collectAsStateWithLifecycle(emptyList())
     val invoices by remember { container.workingInvoices() }.collectAsStateWithLifecycle(emptyList())
     val now by rememberNow()
-    return remember(entries, invoices, catalog, now) {
+    return remember(entries, invoices, catalog, now, yearToDate) {
+        // Overtime is worked out over all the work; the year filter only picks what is counted.
         val sheet = vm.timesheet(entries, now, catalog)
         val byId = invoices.associateBy { it.id }
+        val tz = kotlinx.datetime.TimeZone.currentSystemDefault()
+        val year = now.toLocalDateTime(tz).year
+        val entries = if (!yearToDate) entries else entries.filter {
+            it.billingStatus != BillingStatus.Paid || it.start.toLocalDateTime(tz).year == year
+        }
+        val invoices = if (!yearToDate) invoices else invoices.filter { !it.paid || it.issuedOn.year == year }
         CatalogStats(
             byClient = entries.groupBy { it.work.clientId }.mapValues { (clientId, list) ->
                 ItemStats.of(list, sheet, byId, invoices.filter { it.clientId != null && it.clientId == clientId }, useInvoiceTotals = true)

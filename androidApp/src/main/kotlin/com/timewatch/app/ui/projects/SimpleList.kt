@@ -74,6 +74,7 @@ fun <T> SimpleCatalogList(
         }
     }
     val order = shown.map(id)
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val filtered = sort != AmountSort.Low
     if (filtered || tools.query.isNotBlank()) tools.shown = true
 
@@ -84,7 +85,7 @@ fun <T> SimpleCatalogList(
             }
         }
         Box(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.pullToReveal(tools), contentPadding = PaddingValues(bottom = 88.dp)) {
+            LazyColumn(Modifier.pullToReveal(tools), state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
                 if (tools.shown) item(key = "tools") {
                     ListToolsPanel(tools, searchHint, filtered, onClear = { sort = AmountSort.Low }) {
                         FilterMenuChip("Sort", AmountSort.entries.map { PickerOption(it.name, it.label) }, sort.name, { n -> sort = AmountSort.valueOf(n!!) }, allLabel = null)
@@ -112,6 +113,10 @@ fun <T> SimpleCatalogList(
                     HorizontalDivider()
                 }
                 footer(sel.active)
+            }
+            // The scroll slider's popup: the name, or the amount when sorted by amount.
+            com.timewatch.app.ui.components.FastScroller(listState, Modifier.align(Alignment.TopEnd)) { key ->
+                shown.firstOrNull { id(it) == key }?.let { if (sort == AmountSort.Name) name(it) else supporting(it) }
             }
             if (!sel.active) AddFab(addLabel, Modifier.align(Alignment.BottomEnd).padding(16.dp), onClick = onAdd)
         }

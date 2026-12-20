@@ -161,12 +161,16 @@ Do not build the backend or complex synchronization before the basic local appli
 
 Every list of items (clients, rates, invoices, entries, …) follows the same layout:
 
-- **Search and filters:** pulling the list down at its top reveals a search bar with filter/sort chips under it. The chips are styled like the calendar (Records) page's: date range, Sort, Company and multi-select chips such as Client, Project, Task and Status, with an X to clear. Each list uses the chips that make sense for it. A filter menu that lists things to pick from (clients, projects, tasks, …) has its own search box at the top; short fixed lists like Status don't.
+- **Search and filters:** pulling the list down at its top reveals a search bar with filter/sort chips under it. The chips are styled like the calendar (Records) page's: date range, Sort, Company and multi-select chips such as Client, Project, Task and Status, with an X to clear. Each list uses the chips that make sense for it. A filter menu that lists things to pick from (clients, projects, tasks, …) has its own search box at the top; short fixed lists like Status don't. Filter menus only offer options that occur in the items being filtered (e.g. with a date range picked on the calendar, only the clients with entries in that range), narrowed by the filters before them; anything already picked stays listed so it can be unpicked.
 - **Exceptions:** Home has no search bar. On the calendar tab the search bar would sit above the calendar, so a search icon beside the Sort chip opens it instead.
 - **Selection:** a long press starts selecting. Then tapping the left side of a row picks or unpicks that row, and the right side picks every row from the last one tapped to this one. A bar at the top shows the count, Select all and the list's actions. When time entries are selected, that bar also has an Invoice button.
 - **Adding:** the square + button at the bottom right (FAB). It wears the Santa hat at Christmas.
 - **Trees** (clients › projects › tasks): a small arrow sits right after the row's counts text, under its name, and turns when the row is open. Tapping the left side of a row opens its details, and the right side opens its children.
 - **Tabs:** wherever a page has tabs across the top, swiping sideways also moves between them.
 - **Swipeable totals:** summary boxes for a period (Statistics, Home's Today / This week / This year) can be swiped sideways to step through periods.
+- **Fast scroll:** a long list shows a slider at its right edge while it scrolls. Holding it makes it bigger and shows a popup of where the top of the view is, following the list's sort (a date when sorted by date, a name, an amount); dragging it jumps through the list.
+- **Paging animation:** swiping between periods (calendar weeks, months, years) slides the page with the finger.
+- **Delete:** every selection bar's pencil (or bar) offers Delete, always with a confirmation.
+- **Dialogs:** Save always closes the dialog. If what is typed can't be saved, Save is greyed out rather than doing nothing.
 
 **Core priorities:** Reliable data, offline operation, independent company servers, self-hosting, cross-platform support, and long-term maintainability.

@@ -109,17 +109,28 @@ object UpdateCheck {
         )
     }
 
-    /** True when [remote] ("0.11.0") is a later version than [current]. */
+    /**
+     * True when [remote] ("0.11.0") is a later version than [current]. A release candidate comes before its
+     * release: 1.0.0-rc1 < 1.0.0-rc2 < 1.0.0.
+     */
     fun isNewer(remote: String, current: String): Boolean {
-        fun parts(v: String) = v.trim().removePrefix("v").split('.', '-').map { it.toIntOrNull() ?: 0 }
-        val a = parts(remote)
-        val b = parts(current)
+        fun main(v: String) = v.trim().removePrefix("v").substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        fun pre(v: String) = v.trim().substringAfter('-', "").takeIf { it.isNotEmpty() }
+            ?.let { s -> Regex("\\d+").findAll(s).map { it.value.toInt() }.toList() }
+        val a = main(remote)
+        val b = main(current)
         for (i in 0 until maxOf(a.size, b.size)) {
             val x = a.getOrElse(i) { 0 }
             val y = b.getOrElse(i) { 0 }
             if (x != y) return x > y
         }
-        return false
+        val pa = pre(remote)
+        val pb = pre(current)
+        return when {
+            pa == null -> pb != null
+            pb == null -> false
+            else -> (pa.firstOrNull() ?: 0) > (pb.firstOrNull() ?: 0)
+        }
     }
 }
 
