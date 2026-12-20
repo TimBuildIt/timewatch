@@ -91,16 +91,21 @@ fun rememberPeriodFling(pager: androidx.compose.foundation.pager.PagerState, pos
                     initialVelocity.coerceIn(-kotlin.math.abs(distance) * 6f, kotlin.math.abs(distance) * 6f)
                 } else 0f
                 var done = 0f
-                androidx.compose.animation.core.animate(
-                    0f, distance, velocity,
-                    androidx.compose.animation.core.spring(
-                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
-                    ),
-                ) { value, _ ->
-                    scrollBy(value - done)
-                    done = value
-                    onRemainingDistanceUpdated(distance - value)
+                // Runs at normal speed even when the phone has animations turned off (Remove animations, the animator
+                // scale, some battery modes): this glide finishes the user's own swipe, and without it the calendar
+                // jumps to the next period the moment the finger lifts.
+                kotlinx.coroutines.withContext(NormalSpeed) {
+                    androidx.compose.animation.core.animate(
+                        0f, distance, velocity,
+                        androidx.compose.animation.core.spring(
+                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                        ),
+                    ) { value, _ ->
+                        scrollBy(value - done)
+                        done = value
+                        onRemainingDistanceUpdated(distance - value)
+                    }
                 }
                 onRemainingDistanceUpdated(0f)
                 aimed = null
@@ -108,4 +113,9 @@ fun rememberPeriodFling(pager: androidx.compose.foundation.pager.PagerState, pos
             }
         }
     }
+}
+
+/** Animations in this context ignore the phone's animation speed setting. */
+internal object NormalSpeed : androidx.compose.ui.MotionDurationScale {
+    override val scaleFactor: Float get() = 1f
 }

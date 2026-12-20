@@ -48,6 +48,8 @@ data class AppSettings(
     val holidayThemes: Boolean = true,
     /** Phone calendars whose events the calendar does not show (by the phone's calendar id). New ones show. */
     val hiddenCalendars: Set<String> = emptySet(),
+    /** Whether the calendar-events offer has popped up once on its own (the first visit to the calendar). */
+    val calendarOffered: Boolean = false,
     // Units
     val currency: String = "$",
     val firstDayOfWeek: DayOfWeek = DayOfWeek.MONDAY,
@@ -119,6 +121,7 @@ class SettingsStore(context: Context) {
             .putBoolean("pureBlack", next.pureBlack)
             .putBoolean("holidayThemes", next.holidayThemes)
             .putStringSet("hiddenCalendars", next.hiddenCalendars)
+            .putBoolean("calendarOffered", next.calendarOffered)
             .putString("currency", next.currency)
             .putString("firstDayOfWeek", next.firstDayOfWeek.name)
             .putInt("dayStartMinutes", next.dayStart.hour * 60 + next.dayStart.minute)
@@ -152,6 +155,7 @@ class SettingsStore(context: Context) {
             pureBlack = prefs.getBoolean("pureBlack", false),
             holidayThemes = prefs.getBoolean("holidayThemes", true),
             hiddenCalendars = prefs.getStringSet("hiddenCalendars", null)?.toSet().orEmpty(),
+            calendarOffered = prefs.getBoolean("calendarOffered", false),
             currency = prefs.getString("currency", null) ?: "$",
             firstDayOfWeek = enumOr(prefs.getString("firstDayOfWeek", null), DayOfWeek.MONDAY),
             dayStart = LocalTime(dayStart / 60, dayStart % 60),

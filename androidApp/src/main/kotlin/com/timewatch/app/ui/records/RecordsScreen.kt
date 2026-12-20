@@ -268,7 +268,7 @@ fun RecordsScreen() {
         }
     }
     fun shift(forward: Boolean) {
-        pagerScope.launch { pager.animateScrollToPage(CAL_CENTER + if (forward) 1 else -1) }
+        pagerScope.launch(com.timewatch.app.ui.components.NormalSpeed) { pager.animateScrollToPage(CAL_CENTER + if (forward) 1 else -1) }
     }
 
     // By client: colored by the visible period's clients, largest first.
@@ -317,6 +317,14 @@ fun RecordsScreen() {
         )
     }
     var calendarsMenu by remember { mutableStateOf(false) }
+    // The first visit to the calendar opens the menu once, offering to show phone calendar events.
+    LaunchedEffect(Unit) {
+        val store = (appContext as com.timewatch.app.TimewatchApp).container.settings
+        if (!store.settings.value.calendarOffered) {
+            store.update { it.copy(calendarOffered = true) }
+            if (!calendarAllowed) calendarsMenu = true
+        }
+    }
     val days = CalendarDays(periods, today, dayTotals, selection, settings.currency, ::tap, coloring, clientDays, clientColors, eventsByDay)
     // Follows the pager while it is dragged, so the title changes as the next period slides in. Read only by the
     // header line, so a swipe doesn't redraw the whole screen halfway through.

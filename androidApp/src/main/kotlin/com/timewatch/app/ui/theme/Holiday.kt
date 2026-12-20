@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.dp
 
 /** The seasonal look in effect, if any. */
@@ -128,6 +129,22 @@ fun SantaHat(modifier: Modifier = Modifier, width: androidx.compose.ui.unit.Dp =
             androidx.compose.ui.geometry.CornerRadius(h * 0.10f),
         )
         drawCircle(fur, radius = w * 0.12f, center = Offset(w * 0.88f, h * 0.48f))
+        // Snow settled on the top of the hat, building up with the drift on the tab bar.
+        val snow = SnowPile.depth
+        if (snow > 0.02f) {
+            // A small mound on the crown only, not the whole slope.
+            val thick = h * 0.08f * snow
+            val cap = Path().apply {
+                moveTo(w * 0.42f, h * 0.08f)
+                cubicTo(w * 0.48f, h * 0.04f, w * 0.56f, h * 0.035f, w * 0.62f, h * 0.06f)
+                cubicTo(w * 0.66f, h * 0.07f, w * 0.69f, h * 0.075f, w * 0.71f, h * 0.09f)
+            }
+            translate(top = -thick * 0.35f) {
+                drawPath(cap, Color(0xFFF7F9FC), style = Stroke(width = thick * 0.7f, cap = StrokeCap.Round))
+                // A lump in the middle, so it looks piled rather than painted on.
+                drawCircle(Color(0xFFF7F9FC), thick * 0.6f, Offset(w * 0.56f, h * 0.045f - thick * 0.15f))
+            }
+        }
     }
 }
 
@@ -161,6 +178,21 @@ val MangerIcon: ImageVector by lazy {
 }
 
 /**
+ * How much snow has piled up, 0 to 1: on the tab bar and on the hats. It builds while the snow falls on screen
+ * (about 10 minutes to the full drift) and lives only as long as the app's process, so it starts again from
+ * nothing once the app is cleared from the recent apps.
+ */
+object SnowPile {
+    private const val FILL_SECONDS = 600f
+    private val state = androidx.compose.runtime.mutableFloatStateOf(0f)
+    /** Read it while drawing, so only the drawing repeats as it grows. */
+    val depth: Float get() = state.floatValue
+    fun add(seconds: Float) {
+        if (state.floatValue < 1f) state.floatValue = (state.floatValue + seconds / FILL_SECONDS).coerceAtMost(1f)
+    }
+}
+
+/**
  * A light snowfall drawn over the screen at Christmas: a dozen small flakes drifting down and swaying a little.
  * Only the drawing repeats each frame (nothing recomposes), it never takes touches, and it pauses whenever the
  * app is in the background.
@@ -184,7 +216,13 @@ fun Snowfall(modifier: Modifier = Modifier, flakes: Int = 12) {
     var seconds by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         val start = androidx.compose.runtime.withFrameNanos { it }
-        while (true) androidx.compose.runtime.withFrameNanos { seconds = (it - start) / 1_000_000_000f }
+        var last = start
+        while (true) androidx.compose.runtime.withFrameNanos {
+            seconds = (it - start) / 1_000_000_000f
+            // Gaps (the app in the background, a dropped frame) don't count toward the pile.
+            SnowPile.add(((it - last) / 1_000_000_000f).coerceAtMost(0.1f))
+            last = it
+        }
     }
     // White on the dark theme; a soft grey-blue on a light one, where white would vanish.
     val color = if (androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f) Color.White else Color(0xFF8FA8C2)
@@ -199,24 +237,25 @@ fun Snowfall(modifier: Modifier = Modifier, flakes: Int = 12) {
     }
 }
 
-/** A low, uneven bank of snow along the bottom of whatever it is drawn over (the tab bar), a few dp tall. */
+/** A low, uneven bank of snow along the bottom of whatever it is drawn over (the tab bar), up to 10 dp tall as [SnowPile] fills. */
 @Composable
 fun SnowDrift(modifier: Modifier = Modifier) {
     val color = if (androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFF2F5F8) else Color(0xFFDCE6F0)
     Canvas(modifier.fillMaxWidth().height(10.dp)) {
         val w = size.width
-        val h = size.height
+        val h = size.height * SnowPile.depth
+        if (h < 0.3f) return@Canvas
         // Gentle humps of different sizes, fixed so the drift doesn't move.
         val humps = listOf(0.00f to 0.55f, 0.11f to 0.85f, 0.24f to 0.45f, 0.37f to 1.00f, 0.52f to 0.60f, 0.64f to 0.90f, 0.78f to 0.50f, 0.90f to 0.80f, 1.00f to 0.55f)
         val path = Path().apply {
-            moveTo(0f, h)
-            lineTo(0f, h - humps.first().second * h)
+            moveTo(0f, size.height)
+            lineTo(0f, size.height - humps.first().second * h)
             humps.zipWithNext().forEach { (a, b) ->
-                val x0 = a.first * w; val y0 = h - a.second * h
-                val x1 = b.first * w; val y1 = h - b.second * h
+                val x0 = a.first * w; val y0 = size.height - a.second * h
+                val x1 = b.first * w; val y1 = size.height - b.second * h
                 cubicTo(x0 + (x1 - x0) / 2, y0, x0 + (x1 - x0) / 2, y1, x1, y1)
             }
-            lineTo(w, h)
+            lineTo(w, size.height)
             close()
         }
         drawPath(path, color)

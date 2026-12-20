@@ -1,3 +1,10 @@
+## 1.0.0-rc5
+- Calendar events that last several days show as one continuous bar across their days
+- The calendar slides smoothly after you let go even when the phone has animations turned off
+- The first visit to the calendar offers to show your phone's calendar events
+- Home has the + button for adding an entry by hand
+- Christmas: the snow on the tab bar builds up slowly while the app is open, and a little settles on the Santa hats
+
 ## 1.0.0-rc4
 - Phone calendar events on the calendar: each shows as a bar in its calendar's color, with "+N" when a day has more than fit. Tap the calendar icon beside Status to turn it on and pick which calendars show. Selected days list their events in full. Events are only read, never saved or sent anywhere
 - Calendar swiping: a quick flick moves on even if it was short, a slow swipe that doesn't go far enough glides back, and quick swipes in a row each count

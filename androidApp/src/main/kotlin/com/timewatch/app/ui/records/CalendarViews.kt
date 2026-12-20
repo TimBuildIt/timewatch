@@ -21,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.drawBehind
@@ -51,6 +53,7 @@ import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.plus
+import kotlinx.datetime.minus
 import kotlin.time.Duration
 import kotlin.time.DurationUnit
 
@@ -77,6 +80,33 @@ class CalendarDays(
         of(d)?.let { chartParts(coloring, it, clientDays[d].orEmpty(), clientColors) }.orEmpty()
     fun selected(d: LocalDate) = selection?.contains(d) == true
     fun eventsOn(d: LocalDate): List<com.timewatch.app.PhoneEvent> = events[d].orEmpty()
+
+    /**
+     * Each week, every event gets a row ("lane") of its own that it keeps on every day it covers, so a
+     * multi-day event's bar lines up into one continuous bar. Longer events take the top rows.
+     */
+    private val lanes: Pair<Map<Pair<String, LocalDate>, Int>, Map<LocalDate, Int>> by lazy {
+        val lane = HashMap<Pair<String, LocalDate>, Int>()
+        val count = HashMap<LocalDate, Int>()
+        events.entries.groupBy { periods.weekStart(it.key) }.forEach { (week, dayEntries) ->
+            val byEvent = LinkedHashMap<String, MutableList<LocalDate>>()
+            val event = HashMap<String, com.timewatch.app.PhoneEvent>()
+            dayEntries.forEach { (d, list) -> list.forEach { e -> byEvent.getOrPut(e.key) { mutableListOf() }.add(d); event[e.key] = e } }
+            val taken = HashMap<LocalDate, MutableSet<Int>>()
+            byEvent.entries
+                .sortedWith(compareBy({ it.value.min() }, { -it.value.size }, { !event.getValue(it.key).allDay }, { event.getValue(it.key).begin }))
+                .forEach { (key, dates) ->
+                    var l = 0
+                    while (dates.any { taken[it]?.contains(l) == true }) l++
+                    dates.forEach { taken.getOrPut(it) { mutableSetOf() }.add(l) }
+                    lane[key to week] = l
+                    count[week] = maxOf(count[week] ?: 0, l + 1)
+                }
+        }
+        lane to count
+    }
+    fun laneOf(e: com.timewatch.app.PhoneEvent, d: LocalDate): Int = lanes.first[e.key to periods.weekStart(d)] ?: 0
+    fun lanesInWeek(d: LocalDate): Int = lanes.second[periods.weekStart(d)] ?: 0
 }
 
 /** Colors shared by every calendar view. */
@@ -230,12 +260,16 @@ private fun DayCell(date: LocalDate, days: CalendarDays, showMonth: Boolean = fa
             .dayBackground(date, days, colors)
             .clickable { days.onTap(date) },
     ) {
-        // Phone calendar events fill the space under the day's numbers, one bar each, as many as fit;
-        // the rest are counted ("+2"). Tapping the day lists them all in full.
+        // Phone calendar events sit under the day's numbers, one bar each. Every event keeps its row for the whole
+        // week, so a multi-day event is one continuous bar across the days (bridging the gaps between them).
+        // A day too short for all the week's rows shows its own events stacked instead, as many as fit, then "+2".
+        // Tapping the day lists them all in full.
         val events = days.eventsOn(date)
         val header = 22.dp + (if (showMonth) 13.dp else 0.dp) + (if (day != null) 15.dp else 0.dp) +
             (if (day?.amountCents != null) 13.dp else 0.dp)
         val room = ((maxHeight - header) / EVENT_BAR).toInt().coerceAtLeast(0)
+        val weekLanes = days.lanesInWeek(date)
+        val inLanes = events.isNotEmpty() && weekLanes <= room
         val shown = if (events.size <= room) events else events.take((room - 1).coerceAtLeast(0))
         val more = events.size - shown.size
         Column(
@@ -250,10 +284,29 @@ private fun DayCell(date: LocalDate, days: CalendarDays, showMonth: Boolean = fa
                     Text(shortMoney(it, days.currency), color = content, fontSize = 10.sp, maxLines = 1, style = TextStyle(shadow = shadow))
                 }
             }
-            if (events.isNotEmpty()) {
+            if (events.isNotEmpty() && !inLanes) {
                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                shown.forEach { EventBar(it) }
+                shown.forEach { EventBar(it, title = true) }
                 if (more > 0) Text("+$more", color = content, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold, style = TextStyle(shadow = shadow))
+            }
+        }
+        if (inLanes) {
+            val prev = date.minus(1, DateTimeUnit.DAY)
+            val next = date.plus(1, DateTimeUnit.DAY)
+            val firstColumn = days.periods.weekStart(date) == date
+            val lastColumn = days.periods.weekStart(next) == next
+            val byLane = events.associateBy { days.laneOf(it, date) }
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 2.dp)) {
+                (0 until weekLanes).forEach { l ->
+                    val e = byLane[l]
+                    if (e == null) {
+                        androidx.compose.foundation.layout.Spacer(Modifier.height(EVENT_BAR))
+                    } else {
+                        val fromLeft = !firstColumn && days.eventsOn(prev).any { it.key == e.key }
+                        val toRight = !lastColumn && days.eventsOn(next).any { it.key == e.key }
+                        EventBar(e, title = !fromLeft, bridgeLeft = fromLeft, insetRight = !toRight)
+                    }
+                }
             }
         }
     }
@@ -262,12 +315,32 @@ private fun DayCell(date: LocalDate, days: CalendarDays, showMonth: Boolean = fa
 /** Height of one event bar, its gap included. */
 private val EVENT_BAR = 12.dp
 
-/** An event as a thin bar in its calendar's color with as much of its name as fits. */
+/** The gap between day cells, which a continuing bar spans. */
+private val DAY_GAP = 4.dp
+
+/**
+ * An event as a thin bar in its calendar's color with as much of its name as fits. A bar that carries on from
+ * the day before reaches back over the gap to meet it and doesn't repeat the name.
+ */
 @Composable
-private fun EventBar(event: com.timewatch.app.PhoneEvent) {
+private fun EventBar(event: com.timewatch.app.PhoneEvent, title: Boolean, bridgeLeft: Boolean = false, insetRight: Boolean = true) {
     val color = Color(event.color)
-    Box(Modifier.fillMaxWidth().padding(top = 1.dp).background(color).padding(horizontal = 2.dp)) {
-        Text(
+    val bridge = with(androidx.compose.ui.platform.LocalDensity.current) { DAY_GAP.roundToPx() }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 1.dp, start = if (bridgeLeft) 0.dp else 1.dp, end = if (insetRight) 1.dp else 0.dp)
+            .then(
+                if (bridgeLeft) Modifier.layout { measurable, constraints ->
+                    val p = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + bridge, maxWidth = constraints.maxWidth + bridge))
+                    layout(constraints.maxWidth, p.height) { p.place(-bridge, 0) }
+                } else Modifier,
+            )
+            .height(EVENT_BAR - 1.dp)
+            .background(color)
+            .padding(horizontal = 2.dp),
+    ) {
+        if (title) Text(
             event.title,
             color = if (color.luminance() > 0.5f) Color.Black else Color.White,
             fontSize = 8.sp,

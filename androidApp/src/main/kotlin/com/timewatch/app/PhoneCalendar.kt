@@ -36,6 +36,9 @@ data class PhoneEvent(
     val color: Int,
     val location: String?,
 ) {
+    /** Tells one occurrence from another (a repeating event shares its id). */
+    val key: String get() = "$id-${begin.toEpochMilliseconds()}"
+
     /** The local days it covers (an all-day event's dates are stored in UTC; its end is exclusive). */
     fun days(zone: TimeZone): List<LocalDate> {
         val tz = if (allDay) TimeZone.UTC else zone

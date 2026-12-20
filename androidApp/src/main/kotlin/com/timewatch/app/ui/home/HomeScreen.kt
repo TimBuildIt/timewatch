@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -101,8 +102,10 @@ fun HomeScreen() {
         SwipeAction.MarkInvoiced -> entriesVm.setBillingStatus(listOf(entry.id), BillingStatus.Invoiced)
     }
 
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
     LazyColumn(
-        contentPadding = PaddingValues(16.dp),
+        // Room at the bottom so the + button never covers the last entry.
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { com.timewatch.app.ui.components.ActiveCompanyChip(timerRunning = state.running != null) }
@@ -173,6 +176,9 @@ fun HomeScreen() {
                 }
             }
         }
+    }
+    // Add an entry by hand (wearing the Santa hat at Christmas), as on Records.
+    com.timewatch.app.ui.components.AddFab("Add entry", Modifier.align(Alignment.BottomEnd).padding(16.dp), onClick = { editing = EditTarget.New })
     }
 
     pickFor?.let { mode ->
