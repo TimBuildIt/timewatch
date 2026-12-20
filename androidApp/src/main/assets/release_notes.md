@@ -1,3 +1,11 @@
+## 1.0.0-rc4
+- Phone calendar events on the calendar: each shows as a bar in its calendar's color, with "+N" when a day has more than fit. Tap the calendar icon beside Status to turn it on and pick which calendars show. Selected days list their events in full. Events are only read, never saved or sent anywhere
+- Calendar swiping: a quick flick moves on even if it was short, a slow swipe that doesn't go far enough glides back, and quick swipes in a row each count
+- Records: sort by Amount
+- Statistics: outlined boxes on the plain background instead of lighter cards
+- Ultra black: a checkbox under Appearance › Theme for true black dark mode (works with Follow phone)
+- Christmas: a little snow, with some piled along the bottom of the tab bar
+
 ## 1.0.0-rc3
 - Calendar (trial): the month view always shows 6 weeks, with faded days from the months either side, and each week's number, hours and amount on the left
 - Year view: each month's hours and amount beside its name

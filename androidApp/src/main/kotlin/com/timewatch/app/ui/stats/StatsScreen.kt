@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
@@ -222,7 +221,7 @@ fun StatsScreen() {
             com.timewatch.app.ui.components.CompanyFilterChip()
         }
         // Hours and money of the four usual periods, as one compact table.
-        Card(Modifier.fillMaxWidth()) {
+        StatsCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 listOf(
                     "This week" to (thisWeekStart to thisWeekStart.plus(1, DateTimeUnit.WEEK)),
@@ -272,7 +271,7 @@ fun StatsScreen() {
             }
         }
         // Two rows: the period's totals, then the same work by billing status.
-        Card(Modifier.fillMaxWidth()) {
+        StatsCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row {
                     Cell(
@@ -293,7 +292,7 @@ fun StatsScreen() {
                         StatusColors.PaidOvertime,
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row {
                     Cell("Paid", "${paid.worked.formatHm()}\n${formatMoney((paid.amountCents ?: 0) + items(from, to) { it.paid }, currency)}", Modifier.weight(1f), StatusColors.Paid)
                     Cell("Invoiced", "${awaiting.worked.formatHm()}\n${formatMoney((awaiting.amountCents ?: 0) + items(from, to) { !it.paid }, currency)}", Modifier.weight(1f), StatusColors.Invoiced)
@@ -303,7 +302,7 @@ fun StatsScreen() {
         }
 
         if (byClient.isNotEmpty()) {
-            Card(Modifier.fillMaxWidth()) {
+            StatsCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text("Share by client · ${periodLabel}", style = MaterialTheme.typography.titleSmall)
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -435,7 +434,7 @@ private fun ChartCard(
     onReset: () -> Unit,
 ) {
     // Swipe right for earlier, left for later (up to now); "Now" jumps back to the present.
-    Card(Modifier.fillMaxWidth().swipePages(onPrevious = onPrevious, onNext = onNext)) {
+    StatsCard(Modifier.fillMaxWidth().swipePages(onPrevious = onPrevious, onNext = onNext)) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).heightIn(min = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -471,4 +470,19 @@ private fun StatusLegend() {
             }
         }
     }
+}
+
+/**
+ * The boxes on this page: outlined and square on the page's own background, like the chips and buttons
+ * elsewhere, rather than a lighter filled card.
+ */
+@Composable
+private fun StatsCard(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    androidx.compose.material3.OutlinedCard(
+        modifier,
+        shape = androidx.compose.ui.graphics.RectangleShape,
+        colors = androidx.compose.material3.CardDefaults.outlinedCardColors(containerColor = Color.Transparent),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        content = content,
+    )
 }

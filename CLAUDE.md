@@ -169,7 +169,7 @@ Every list of items (clients, rates, invoices, entries, …) follows the same la
 - **Tabs:** wherever a page has tabs across the top, swiping sideways also moves between them.
 - **Swipeable totals:** summary boxes for a period (Statistics, Home's Today / This week / This year) can be swiped sideways to step through periods.
 - **Fast scroll:** a long list shows a slider at its right edge while it scrolls. Holding it makes it bigger and shows a popup of where the top of the view is, following the list's sort (a date when sorted by date, a name, an amount); dragging it jumps through the list.
-- **Paging animation:** swiping between periods (calendar weeks, months, years) works like a pager: as the current period slides away, the next one is already there sliding in with the finger. Letting go glides the rest of the way (no instant snap), and the title changes as soon as the next period is more than halfway in.
+- **Paging animation:** swiping between periods (calendar weeks, months, years) works like a pager: as the current period slides away, the next one is already there sliding in with the finger. Letting go never snaps: a quick flick moves on even if it was short, a slow release moves on past a fifth of the way and otherwise glides back, and quick swipes in a row each count. The title changes as soon as the next period is more than halfway in.
 - **Delete:** every selection bar's pencil (or bar) offers Delete, always with a confirmation.
 - **Dialogs:** Save always closes the dialog. If what is typed can't be saved, Save is greyed out rather than doing nothing.
 

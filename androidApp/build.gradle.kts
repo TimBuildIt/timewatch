@@ -21,8 +21,8 @@ android {
         applicationId = "com.timewatch.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.0.0-rc3"
+        versionCode = 21
+        versionName = "1.0.0-rc4"
     }
 
     signingConfigs {

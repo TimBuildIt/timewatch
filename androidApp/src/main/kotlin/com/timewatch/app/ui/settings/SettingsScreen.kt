@@ -150,6 +150,11 @@ fun SettingsScreen() {
 private fun AppearancePage(settings: AppSettings, store: SettingsStore) {
     Section("Theme")
     Choice(DarkMode.entries, settings.darkMode, { it.label }) { mode -> store.update { it.copy(darkMode = mode) } }
+    CheckRow(
+        "Ultra black",
+        "Dark mode uses true black backgrounds, which look deeper and save battery on OLED screens. Works with Follow phone too.",
+        settings.pureBlack,
+    ) { v -> store.update { it.copy(pureBlack = v) } }
     Section("Colors")
     ColorSource.entries.forEach { source ->
         val enabled = source != ColorSource.Phone || dynamicColorAvailable
@@ -527,6 +532,20 @@ private fun RadioRow(label: String, detail: String?, selected: Boolean, enabled:
         RadioButton(selected = selected, onClick = null, enabled = enabled)
         Column(Modifier.padding(start = 12.dp)) {
             Text(label, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (detail != null) Hint(detail)
+        }
+    }
+}
+
+@Composable
+private fun CheckRow(label: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = onChange).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.Checkbox(checked = checked, onCheckedChange = null)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(label)
             if (detail != null) Hint(detail)
         }
     }

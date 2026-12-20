@@ -53,3 +53,59 @@ fun Modifier.swipePages(onPrevious: () -> Unit, onNext: () -> Unit): Modifier {
     }
 }
 
+
+/**
+ * What the calendar pager does when you let go. A flick moves one period in its direction even if it only went a
+ * little way; a slow release moves on once it is a fifth of the way over, and goes back otherwise. Either way it
+ * glides there from the finger's own speed, so nothing snaps.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@androidx.compose.runtime.Composable
+fun rememberPeriodFling(pager: androidx.compose.foundation.pager.PagerState, position: Any?): androidx.compose.foundation.gestures.TargetedFlingBehavior {
+    val flick = with(androidx.compose.ui.platform.LocalDensity.current) { 150.dp.toPx() } // per second
+    // Remade whenever the calendar moves to a new period ([position]), which renumbers the pages.
+    return androidx.compose.runtime.remember(pager, flick, position) {
+        object : androidx.compose.foundation.gestures.TargetedFlingBehavior {
+            // Where the last glide was headed. A new swipe that cuts it short counts from there, so quick swipes
+            // in a row each move one more period.
+            var aimed: Int? = null
+
+            override suspend fun androidx.compose.foundation.gestures.ScrollScope.performFling(
+                initialVelocity: Float,
+                onRemainingDistanceUpdated: (Float) -> Unit,
+            ): Float {
+                val page = (pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing).toFloat()
+                if (page <= 0f) return initialVelocity
+                val start = aimed ?: pager.settledPage
+                val pos = pager.currentPage + pager.currentPageOffsetFraction
+                val moved = pos - start
+                val target = when {
+                    initialVelocity > flick -> maxOf(kotlin.math.floor(pos).toInt() + 1, start + 1)
+                    initialVelocity < -flick -> minOf(kotlin.math.ceil(pos).toInt() - 1, start - 1)
+                    else -> start + (kotlin.math.sign(moved) * kotlin.math.floor(kotlin.math.abs(moved) + 0.8f)).toInt()
+                }.coerceIn(0, pager.pageCount - 1)
+                val distance = (target - pos) * page
+                aimed = target
+                // Carry the finger's speed toward the target, but not so much that it overshoots into the next period.
+                val velocity = if (initialVelocity * distance > 0f) {
+                    initialVelocity.coerceIn(-kotlin.math.abs(distance) * 6f, kotlin.math.abs(distance) * 6f)
+                } else 0f
+                var done = 0f
+                androidx.compose.animation.core.animate(
+                    0f, distance, velocity,
+                    androidx.compose.animation.core.spring(
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+                    ),
+                ) { value, _ ->
+                    scrollBy(value - done)
+                    done = value
+                    onRemainingDistanceUpdated(distance - value)
+                }
+                onRemainingDistanceUpdated(0f)
+                aimed = null
+                return 0f
+            }
+        }
+    }
+}

@@ -42,8 +42,12 @@ data class AppSettings(
     // Appearance
     val colors: ColorSource = ColorSource.App,
     val darkMode: DarkMode = DarkMode.System,
+    /** Dark mode uses true black (for OLED screens). Applies whenever dark mode is on, including Follow phone. */
+    val pureBlack: Boolean = false,
     /** Seasonal looks (Christmas: from the 4th Sunday before Christmas to Dec 31). */
     val holidayThemes: Boolean = true,
+    /** Phone calendars whose events the calendar does not show (by the phone's calendar id). New ones show. */
+    val hiddenCalendars: Set<String> = emptySet(),
     // Units
     val currency: String = "$",
     val firstDayOfWeek: DayOfWeek = DayOfWeek.MONDAY,
@@ -112,7 +116,9 @@ class SettingsStore(context: Context) {
         prefs.edit()
             .putString("colors", next.colors.name)
             .putString("darkMode", next.darkMode.name)
+            .putBoolean("pureBlack", next.pureBlack)
             .putBoolean("holidayThemes", next.holidayThemes)
+            .putStringSet("hiddenCalendars", next.hiddenCalendars)
             .putString("currency", next.currency)
             .putString("firstDayOfWeek", next.firstDayOfWeek.name)
             .putInt("dayStartMinutes", next.dayStart.hour * 60 + next.dayStart.minute)
@@ -143,7 +149,9 @@ class SettingsStore(context: Context) {
         return AppSettings(
             colors = enumOr(prefs.getString("colors", null), ColorSource.App),
             darkMode = enumOr(prefs.getString("darkMode", null), DarkMode.System),
+            pureBlack = prefs.getBoolean("pureBlack", false),
             holidayThemes = prefs.getBoolean("holidayThemes", true),
+            hiddenCalendars = prefs.getStringSet("hiddenCalendars", null)?.toSet().orEmpty(),
             currency = prefs.getString("currency", null) ?: "$",
             firstDayOfWeek = enumOr(prefs.getString("firstDayOfWeek", null), DayOfWeek.MONDAY),
             dayStart = LocalTime(dayStart / 60, dayStart % 60),

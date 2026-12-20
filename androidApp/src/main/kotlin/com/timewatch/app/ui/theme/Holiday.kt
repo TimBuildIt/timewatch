@@ -13,10 +13,13 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
@@ -155,4 +158,67 @@ val MangerIcon: ImageVector by lazy {
             moveTo(19f, 15f); lineTo(15f, 22f)
         }
     }.build()
+}
+
+/**
+ * A light snowfall drawn over the screen at Christmas: a dozen small flakes drifting down and swaying a little.
+ * Only the drawing repeats each frame (nothing recomposes), it never takes touches, and it pauses whenever the
+ * app is in the background.
+ */
+@Composable
+fun Snowfall(modifier: Modifier = Modifier, flakes: Int = 12) {
+    class Flake(val x: Float, val phase: Float, val speed: Float, val radius: Float, val sway: Float, val alpha: Float)
+    val all = androidx.compose.runtime.remember(flakes) {
+        val r = kotlin.random.Random(2026)
+        List(flakes) {
+            Flake(
+                x = r.nextFloat(),
+                phase = r.nextFloat(),
+                speed = 22f + r.nextFloat() * 30f, // dp per second
+                radius = 1.5f + r.nextFloat() * 1.8f, // dp
+                sway = 6f + r.nextFloat() * 10f, // dp
+                alpha = 0.35f + r.nextFloat() * 0.4f,
+            )
+        }
+    }
+    var seconds by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val start = androidx.compose.runtime.withFrameNanos { it }
+        while (true) androidx.compose.runtime.withFrameNanos { seconds = (it - start) / 1_000_000_000f }
+    }
+    // White on the dark theme; a soft grey-blue on a light one, where white would vanish.
+    val color = if (androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f) Color.White else Color(0xFF8FA8C2)
+    Canvas(modifier) {
+        val t = seconds
+        val travel = size.height + 20.dp.toPx()
+        all.forEach { f ->
+            val y = ((f.phase * travel + t * f.speed.dp.toPx()) % travel) - 10.dp.toPx()
+            val x = f.x * size.width + kotlin.math.sin(t * 0.8f + f.phase * 6.283f) * f.sway.dp.toPx()
+            drawCircle(color.copy(alpha = f.alpha), f.radius.dp.toPx(), Offset(x, y))
+        }
+    }
+}
+
+/** A low, uneven bank of snow along the bottom of whatever it is drawn over (the tab bar), a few dp tall. */
+@Composable
+fun SnowDrift(modifier: Modifier = Modifier) {
+    val color = if (androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFFF2F5F8) else Color(0xFFDCE6F0)
+    Canvas(modifier.fillMaxWidth().height(10.dp)) {
+        val w = size.width
+        val h = size.height
+        // Gentle humps of different sizes, fixed so the drift doesn't move.
+        val humps = listOf(0.00f to 0.55f, 0.11f to 0.85f, 0.24f to 0.45f, 0.37f to 1.00f, 0.52f to 0.60f, 0.64f to 0.90f, 0.78f to 0.50f, 0.90f to 0.80f, 1.00f to 0.55f)
+        val path = Path().apply {
+            moveTo(0f, h)
+            lineTo(0f, h - humps.first().second * h)
+            humps.zipWithNext().forEach { (a, b) ->
+                val x0 = a.first * w; val y0 = h - a.second * h
+                val x1 = b.first * w; val y1 = h - b.second * h
+                cubicTo(x0 + (x1 - x0) / 2, y0, x0 + (x1 - x0) / 2, y1, x1, y1)
+            }
+            lineTo(w, h)
+            close()
+        }
+        drawPath(path, color)
+    }
 }

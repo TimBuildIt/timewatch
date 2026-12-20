@@ -71,6 +71,21 @@ val SquareShapes = Shapes(
     extraLarge = RoundedCornerShape(2.dp),
 )
 
+/** Dark colors on true black: the page is black, and raised surfaces are only just lifted off it. */
+private fun androidx.compose.material3.ColorScheme.ultraBlack() = copy(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceDim = Color.Black,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF080808),
+    surfaceContainer = Color(0xFF0E0E0E),
+    surfaceContainerHigh = Color(0xFF161616),
+    surfaceContainerHighest = Color(0xFF1E1E1E),
+    surfaceBright = Color(0xFF242424),
+    surfaceVariant = Color(0xFF1C1C1C),
+    inverseOnSurface = Color.Black,
+)
+
 val dynamicColorAvailable: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 @Composable
@@ -89,13 +104,14 @@ fun TimewatchTheme(settings: AppSettings, content: @Composable () -> Unit) {
             kotlinx.datetime.Clock.System.now().toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()).date,
         )
     ) Holiday.Christmas else null
-    val scheme = if (holiday == Holiday.Christmas) {
+    val base = if (holiday == Holiday.Christmas) {
         if (dark) ChristmasDark else ChristmasLight
     } else if (settings.colors == ColorSource.Phone && dynamicColorAvailable) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
         if (dark) Dark else Light
     }
+    val scheme = if (dark && settings.pureBlack) base.ultraBlack() else base
     androidx.compose.runtime.CompositionLocalProvider(LocalHoliday provides holiday) {
         MaterialTheme(colorScheme = scheme, shapes = SquareShapes, content = content)
     }

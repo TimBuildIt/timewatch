@@ -81,12 +81,19 @@ import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
 import kotlinx.datetime.plus
+import kotlinx.datetime.toLocalDateTime
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.Event
 import kotlin.time.Duration
 
 /** How the list is sorted; the direction is kept apart (see [SortChip]). */
 enum class SortOrder(val label: String, val descendingFirst: Boolean) {
     Date("Date", true),
     Length("Length", true),
+    Amount("Amount", true),
     ByClient("Client", false),
 }
 
@@ -182,6 +189,7 @@ fun RecordsScreen() {
     val total = sheet.worked(listFrom, listToExclusive, matches)
     val amount = sheet.amount(listFrom, listToExclusive, matches)
     fun workedInList(e: TimeEntry) = sheet.entryWorked(e.id, listFrom, listToExclusive)
+    fun amountInList(e: TimeEntry) = sheet.entryAmount(e.id, listFrom, listToExclusive)
 
     val sections: List<Section> = when (sort) {
         SortOrder.Date -> {
@@ -193,6 +201,7 @@ fun RecordsScreen() {
             }
         }
         SortOrder.Length -> listOf(Section("all", null, total, listed.sortedBy { workedInList(it) }.let { if (descending) it.reversed() else it }))
+        SortOrder.Amount -> listOf(Section("all", null, total, listed.sortedBy { amountInList(it) ?: -1L }.let { if (descending) it.reversed() else it }))
         SortOrder.ByClient -> listed.groupBy { it.work.clientId }
             .map { (clientId, list) ->
                 Section(
@@ -214,6 +223,7 @@ fun RecordsScreen() {
                 fun label(e: TimeEntry?): String? = when (sort) {
                     SortOrder.Date -> day?.let(Fmt::date)
                     SortOrder.Length -> e?.let { workedInList(it).formatHm() }
+                    SortOrder.Amount -> e?.let { amountInList(it)?.let { c -> formatMoney(c, settings.currency) } ?: "No rate" }
                     SortOrder.ByClient -> s.title
                 }
                 label(null)?.let { put("h-${s.key}", it) }
@@ -247,10 +257,13 @@ fun RecordsScreen() {
     val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = CAL_CENTER) { CAL_PAGES }
     val pagerScope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(pager) {
-        androidx.compose.runtime.snapshotFlow { pager.settledPage }.collect { p ->
-            if (p != CAL_CENTER) {
+        // Waits while a swipe or glide is under way: recentering then would cancel it and lose that swipe.
+        androidx.compose.runtime.snapshotFlow { if (pager.isScrollInProgress) null else pager.settledPage }.collect { p ->
+            if (p != null && p != CAL_CENTER) {
+                // Move the anchor and recenter in one step (no suspending in between), so no frame ever shows the
+                // new anchor on the old page, even if the next swipe has already started.
                 anchor = shifted(anchor, p - CAL_CENTER)
-                pager.scrollToPage(CAL_CENTER)
+                pager.requestScrollToPage(CAL_CENTER + (pager.currentPage - p), pager.currentPageOffsetFraction)
             }
         }
     }
@@ -270,13 +283,50 @@ fun RecordsScreen() {
             .entries.sortedByDescending { it.value }.map { it.key }
     }
     val clientColors = remember(visibleClients) { com.timewatch.app.ui.components.ClientPalette.assign(visibleClients) }
-    val days = CalendarDays(periods, today, dayTotals, selection, settings.currency, ::tap, coloring, clientDays, clientColors)
-    // Follows the pager while it is dragged, so the title changes as the next period slides in.
-    val titleFrom = periodStart(shifted(anchor, pager.currentPage - CAL_CENTER))
-    val title = when (mode) {
+    // Phone calendar events (read-only), for the days loaded. Reloads when the phone's calendar changes.
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    var calendarAllowed by remember { mutableStateOf(com.timewatch.app.PhoneCalendar.allowed(appContext)) }
+    var calendarVersion by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(calendarAllowed) {
+        if (calendarAllowed) com.timewatch.app.PhoneCalendar.changes(appContext).collect { calendarVersion++ }
+    }
+    val phoneCalendars by androidx.compose.runtime.produceState(emptyList<com.timewatch.app.PhoneCalendarInfo>(), calendarAllowed, calendarVersion) {
+        value = com.timewatch.app.PhoneCalendar.calendars(appContext)
+    }
+    val shownCalendarIds = phoneCalendars.map { it.id }.filter { it.toString() !in settings.hiddenCalendars }.toSet()
+    val phoneEvents by androidx.compose.runtime.produceState(emptyList<com.timewatch.app.PhoneEvent>(), loadFrom, loadTo, shownCalendarIds, calendarVersion) {
+        value = com.timewatch.app.PhoneCalendar.events(appContext, loadFrom, loadTo, periods.timeZone, shownCalendarIds)
+    }
+    // By day, all-day events first, then by start time.
+    val eventsByDay = remember(phoneEvents, periods.timeZone) {
+        val map = HashMap<LocalDate, MutableList<com.timewatch.app.PhoneEvent>>()
+        phoneEvents.forEach { e -> e.days(periods.timeZone).forEach { d -> map.getOrPut(d) { mutableListOf() }.add(e) } }
+        map.mapValues { (_, list) -> list.sortedWith(compareBy({ !it.allDay }, { it.begin })) }
+    }
+    // The selected days' events, listed in full above their entries.
+    val selectedEvents = remember(phoneEvents, selection, periods.timeZone) {
+        selection?.let { sel -> phoneEvents.filter { e -> e.days(periods.timeZone).any { it in sel } } }.orEmpty()
+            .sortedWith(compareBy({ it.begin.toEpochMilliseconds() / 86_400_000 }, { !it.allDay }, { it.begin }))
+    }
+    val askCalendar = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        calendarAllowed = granted
+        if (!granted) (appContext as com.timewatch.app.TimewatchApp).container.showMessage(
+            "Calendar access is off. You can allow it in the phone's Settings › Apps › Timewatch › Permissions.",
+        )
+    }
+    var calendarsMenu by remember { mutableStateOf(false) }
+    val days = CalendarDays(periods, today, dayTotals, selection, settings.currency, ::tap, coloring, clientDays, clientColors, eventsByDay)
+    // Follows the pager while it is dragged, so the title changes as the next period slides in. Read only by the
+    // header line, so a swipe doesn't redraw the whole screen halfway through.
+    fun titleOf(page: Int): String {
+        val titleFrom = periodStart(shifted(anchor, page - CAL_CENTER))
+        return when (mode) {
         CalendarMode.Week -> "${Fmt.dayShort(titleFrom)} – ${Fmt.dayShort(titleFrom.plus(6, DateTimeUnit.DAY))}"
         CalendarMode.Month -> Fmt.monthYear(titleFrom)
         CalendarMode.Year -> titleFrom.year.toString()
+        }
     }
 
     // Options for the filters narrow down as clients / projects are picked.
@@ -419,7 +469,59 @@ fun RecordsScreen() {
                             }
                         }
                     }
-                    Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    // Which phone calendars show their events (asks for calendar access the first time).
+                    Box {
+                        IconButton(onClick = { calendarsMenu = true }) {
+                            Icon(
+                                Icons.Filled.Event,
+                                contentDescription = "Phone calendars",
+                                tint = if (calendarAllowed && shownCalendarIds.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        androidx.compose.material3.DropdownMenu(calendarsMenu, onDismissRequest = { calendarsMenu = false }) {
+                            when {
+                                !calendarAllowed -> androidx.compose.material3.DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text("Show phone calendar events")
+                                            Text(
+                                                "Reads your phone's calendars to show events here. Nothing is saved or sent anywhere.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.width(240.dp),
+                                            )
+                                        }
+                                    },
+                                    onClick = { calendarsMenu = false; askCalendar.launch(android.Manifest.permission.READ_CALENDAR) },
+                                )
+                                phoneCalendars.isEmpty() -> androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("No calendars on this phone") }, enabled = false, onClick = {},
+                                )
+                                else -> phoneCalendars.forEach { cal ->
+                                    val shown = cal.id in shownCalendarIds
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        leadingIcon = { androidx.compose.material3.Checkbox(checked = shown, onCheckedChange = null) },
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Box(Modifier.size(12.dp).background(androidx.compose.ui.graphics.Color(cal.color)))
+                                                Column(Modifier.padding(start = 8.dp)) {
+                                                    Text(cal.name)
+                                                    if (cal.account.isNotBlank() && cal.account != cal.name) {
+                                                        Text(cal.account, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            val key = cal.id.toString()
+                                            (appContext as com.timewatch.app.TimewatchApp).container.settings.update { s -> s.copy(hiddenCalendars = if (shown) s.hiddenCalendars + key else s.hiddenCalendars - key) }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(titleOf(pager.currentPage), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
                     TextButton(onClick = { anchor = today }) { Text("Today") }
                     IconButton(onClick = { shift(true) }) {
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next")
@@ -433,14 +535,8 @@ fun RecordsScreen() {
                     pager,
                     beyondViewportPageCount = 1,
                     verticalAlignment = Alignment.Top,
-                    // Let go and it glides the rest of the way rather than snapping.
-                    flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(
-                        pager,
-                        snapAnimationSpec = androidx.compose.animation.core.spring(
-                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-                            stiffness = androidx.compose.animation.core.Spring.StiffnessVeryLow * 2,
-                        ),
-                    ),
+                    // A flick moves on even if short; it glides into place from the finger's speed.
+                    flingBehavior = com.timewatch.app.ui.components.rememberPeriodFling(pager, anchor to mode),
                 ) { page ->
                 val pageFrom = periodStart(shifted(anchor, page - CAL_CENTER))
                 when (mode) {
@@ -556,6 +652,23 @@ fun RecordsScreen() {
                     )
                 }
             }
+            // The selected days' phone calendar events, in full (the calendar only has room for short bars).
+            if (selectedEvents.isNotEmpty()) {
+                item(key = "events-h") {
+                    Text(
+                        "Calendar",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                val severalDays = selection != null && selection.start != selection.endInclusive
+                selectedEvents.forEach { ev ->
+                    item(key = "ev-${ev.id}-${ev.begin.toEpochMilliseconds()}") {
+                        PhoneEventRow(ev, phoneCalendars.firstOrNull { it.id == ev.calendarId }?.name, severalDays, periods.timeZone)
+                    }
+                }
+            }
             if (listed.isEmpty()) {
                 item {
                     Text(
@@ -584,7 +697,7 @@ fun RecordsScreen() {
                         periods.timeZone,
                         catalog,
                         settings.currency,
-                        showDate = sort == SortOrder.Length || sort == SortOrder.ByClient,
+                        showDate = sort == SortOrder.Length || sort == SortOrder.Amount || sort == SortOrder.ByClient,
                         // While selecting: the left half toggles this entry; the right half selects (or, on a
                         // selected entry, unselects) every entry from the last one tapped down to this one.
                         onClickSide = { right ->
@@ -678,3 +791,27 @@ private fun rangeLabel(range: ClosedRange<LocalDate>): String =
 
 private const val CAL_PAGES = 10_001
 private const val CAL_CENTER = 5_000
+
+/** A phone calendar event in the list: a bar in its color, its full name, when, which calendar and where. */
+@Composable
+private fun PhoneEventRow(event: com.timewatch.app.PhoneEvent, calendar: String?, showDate: Boolean, zone: kotlinx.datetime.TimeZone) {
+    val start = event.begin.toLocalDateTime(if (event.allDay) kotlinx.datetime.TimeZone.UTC else zone)
+    val whenText = buildString {
+        if (showDate) append(Fmt.dayShort(start.date)).append("  ")
+        if (event.allDay) append("All day")
+        else append(Fmt.time(event.begin, zone)).append(" – ").append(Fmt.time(event.end, zone))
+    }
+    Row(
+        Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min).padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Box(Modifier.width(4.dp).fillMaxHeight().background(androidx.compose.ui.graphics.Color(event.color)))
+        Column(Modifier.padding(start = 10.dp)) {
+            Text(event.title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                listOfNotNull(whenText, calendar, event.location).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

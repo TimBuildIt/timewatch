@@ -79,6 +79,7 @@ fun MainScreen(messages: Flow<String>) {
     LaunchedEffect(messages) {
         messages.collect { snackbar.showSnackbar(it) }
     }
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = { BottomBar(tab) { open(it) } },
@@ -103,6 +104,11 @@ fun MainScreen(messages: Flow<String>) {
             }
         }
     }
+    // A little snow over everything, the tab bar included, at Christmas (drawn only; taps go straight through).
+    if (com.timewatch.app.ui.theme.LocalHoliday.current == com.timewatch.app.ui.theme.Holiday.Christmas) {
+        com.timewatch.app.ui.theme.Snowfall(Modifier.fillMaxSize())
+    }
+    }
 }
 
 /** True while this tab is the one on screen; back handlers in hidden tabs check it. */
@@ -119,6 +125,7 @@ private fun Modifier.placeIf(shown: Boolean) = layout { measurable, constraints 
 private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(color = colors.surfaceContainer) {
+     Box {
       Column {
         if (com.timewatch.app.ui.theme.LocalHoliday.current == com.timewatch.app.ui.theme.Holiday.Christmas) com.timewatch.app.ui.theme.ChristmasLights()
         Row(Modifier.fillMaxWidth().navigationBarsPadding().height(68.dp)) {
@@ -156,5 +163,10 @@ private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
             }
         }
       }
+      // A little snow piled along the bottom edge at Christmas.
+      if (com.timewatch.app.ui.theme.LocalHoliday.current == com.timewatch.app.ui.theme.Holiday.Christmas) {
+          com.timewatch.app.ui.theme.SnowDrift(Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+      }
+     }
     }
 }

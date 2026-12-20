@@ -20,6 +20,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -64,6 +67,8 @@ class CalendarDays(
     val coloring: ChartColoring = ChartColoring.Status,
     val clientDays: Map<LocalDate, Map<String?, ClientTotals>> = emptyMap(),
     val clientColors: Map<String?, Color> = emptyMap(),
+    /** Phone calendar events by the days they cover. */
+    val events: Map<LocalDate, List<com.timewatch.app.PhoneEvent>> = emptyMap(),
 ) {
     fun of(d: LocalDate): DayTotals? = totals[d]?.takeIf { it.worked > Duration.ZERO }
 
@@ -71,6 +76,7 @@ class CalendarDays(
     fun parts(d: LocalDate): List<Pair<Color, Duration>> =
         of(d)?.let { chartParts(coloring, it, clientDays[d].orEmpty(), clientColors) }.orEmpty()
     fun selected(d: LocalDate) = selection?.contains(d) == true
+    fun eventsOn(d: LocalDate): List<com.timewatch.app.PhoneEvent> = events[d].orEmpty()
 }
 
 /** Colors shared by every calendar view. */
@@ -218,22 +224,58 @@ private fun DayCell(date: LocalDate, days: CalendarDays, showMonth: Boolean = fa
     val day = days.of(date)
     val content = textColor(day, colors, days)
     val shadow = textShadow(day, days)
-    Column(
+    androidx.compose.foundation.layout.BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .dayBackground(date, days, colors)
-            .clickable { days.onTap(date) }
-            .padding(vertical = 2.dp, horizontal = 1.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .clickable { days.onTap(date) },
     ) {
-        if (showMonth) Text(Fmt.monthShort(date), color = content, fontSize = 10.sp, style = TextStyle(shadow = shadow))
-        Text(date.dayOfMonth.toString(), color = content, style = MaterialTheme.typography.bodyMedium.copy(shadow = shadow))
-        if (day != null) {
-            Text(day.worked.formatHm(), color = content, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, style = TextStyle(shadow = shadow))
-            day.amountCents?.let {
-                Text(shortMoney(it, days.currency), color = content, fontSize = 10.sp, maxLines = 1, style = TextStyle(shadow = shadow))
+        // Phone calendar events fill the space under the day's numbers, one bar each, as many as fit;
+        // the rest are counted ("+2"). Tapping the day lists them all in full.
+        val events = days.eventsOn(date)
+        val header = 22.dp + (if (showMonth) 13.dp else 0.dp) + (if (day != null) 15.dp else 0.dp) +
+            (if (day?.amountCents != null) 13.dp else 0.dp)
+        val room = ((maxHeight - header) / EVENT_BAR).toInt().coerceAtLeast(0)
+        val shown = if (events.size <= room) events else events.take((room - 1).coerceAtLeast(0))
+        val more = events.size - shown.size
+        Column(
+            Modifier.fillMaxSize().clipToBounds().padding(vertical = 2.dp, horizontal = 1.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (showMonth) Text(Fmt.monthShort(date), color = content, fontSize = 10.sp, style = TextStyle(shadow = shadow))
+            Text(date.dayOfMonth.toString(), color = content, style = MaterialTheme.typography.bodyMedium.copy(shadow = shadow))
+            if (day != null) {
+                Text(day.worked.formatHm(), color = content, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, style = TextStyle(shadow = shadow))
+                day.amountCents?.let {
+                    Text(shortMoney(it, days.currency), color = content, fontSize = 10.sp, maxLines = 1, style = TextStyle(shadow = shadow))
+                }
+            }
+            if (events.isNotEmpty()) {
+                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                shown.forEach { EventBar(it) }
+                if (more > 0) Text("+$more", color = content, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold, style = TextStyle(shadow = shadow))
             }
         }
+    }
+}
+
+/** Height of one event bar, its gap included. */
+private val EVENT_BAR = 12.dp
+
+/** An event as a thin bar in its calendar's color with as much of its name as fits. */
+@Composable
+private fun EventBar(event: com.timewatch.app.PhoneEvent) {
+    val color = Color(event.color)
+    Box(Modifier.fillMaxWidth().padding(top = 1.dp).background(color).padding(horizontal = 2.dp)) {
+        Text(
+            event.title,
+            color = if (color.luminance() > 0.5f) Color.Black else Color.White,
+            fontSize = 8.sp,
+            lineHeight = 10.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+        )
     }
 }
 
@@ -311,6 +353,11 @@ fun YearCalendar(year: Int, days: CalendarDays, onMonthClick: (LocalDate) -> Uni
                                 val number = measurer.measure(date.dayOfMonth.toString(), numberStyle.copy(shadow = shadow))
                                 val top = if (day == null) (cell.height - number.size.height) / 2 else cell.height * 0.02f
                                 drawText(number, color, topLeft + Offset((cell.width - number.size.width) / 2, top))
+                                // Phone calendar events: a thin line along the bottom in the first event's color.
+                                days.eventsOn(date).firstOrNull()?.let { ev ->
+                                    val line = 1.5.dp.toPx()
+                                    drawRect(Color(ev.color), topLeft + Offset(0f, cell.height - line), Size(cell.width, line))
+                                }
                                 if (day != null) {
                                     val hours = measurer.measure(shortHours(day.worked), hoursStyle.copy(shadow = shadow))
                                     drawText(
