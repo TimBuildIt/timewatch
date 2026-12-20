@@ -1,3 +1,11 @@
+## 1.0.0-rc3
+- Calendar (trial): the month view always shows 6 weeks, with faded days from the months either side, and each week's number, hours and amount on the left
+- Year view: each month's hours and amount beside its name
+- Calendar: letting go mid-swipe glides the rest of the way, and the title changes as the next period slides in
+- Sort chips: tap the arrow to flip between ascending and descending, tap the rest of the chip to pick what to sort by
+- Filter chips are narrower (no side arrows). A chip row that's wider than the screen scrolls; swiping a chip to change it only works when its row fits
+- Clients tab: the Status menu says Normal / Archived; Totals shows YTD or Lifetime
+
 ## 1.0.0-rc2
 - Calendar: the next or previous week, month or year is already there beside the current one and slides in with your finger
 - Scroll slider: moves evenly (no more jumps near the top) and doesn't show on lists that barely scroll

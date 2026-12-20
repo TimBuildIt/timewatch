@@ -196,22 +196,32 @@ fun ListToolsPanel(
             shape = MaterialTheme.shapes.small,
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(
-            Modifier.fillMaxWidth().nestedScroll(KeepSideways).horizontalScroll(rememberScrollState()).padding(top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            content = chips,
-        )
+        ChipRow(Modifier.padding(top = 4.dp), content = chips)
         if (moreChips != null) {
-            Row(
-                Modifier.fillMaxWidth().nestedScroll(KeepSideways).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                content = moreChips,
-            )
+            ChipRow(content = moreChips)
         }
     }
 }
+
+/**
+ * A row of chips that scrolls sideways when it is wider than the screen. Swiping a chip sideways changes its
+ * value only while the row fits; once it has to scroll, a sideways swipe always scrolls the row.
+ */
+@Composable
+fun ChipRow(modifier: Modifier = Modifier, contentPadding: androidx.compose.ui.unit.Dp = 0.dp, content: @Composable RowScope.() -> Unit) {
+    val scroll = rememberScrollState()
+    androidx.compose.runtime.CompositionLocalProvider(LocalChipRowScrolls provides (scroll.maxValue > 0)) {
+        Row(
+            modifier.fillMaxWidth().nestedScroll(KeepSideways).horizontalScroll(scroll).padding(horizontal = contentPadding),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
+}
+
+/** True inside a [ChipRow] that is too wide for the screen: its chips then leave sideways swipes to the row. */
+val LocalChipRowScrolls = androidx.compose.runtime.compositionLocalOf { false }
 
 /** A chip row keeps its sideways swipes: reaching its end doesn't flip the page's tabs. */
 val KeepSideways = object : NestedScrollConnection {

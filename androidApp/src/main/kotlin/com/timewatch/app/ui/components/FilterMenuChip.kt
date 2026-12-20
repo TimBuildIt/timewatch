@@ -1,10 +1,13 @@
 package com.timewatch.app.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Checkbox
@@ -39,9 +42,10 @@ fun FilterMenuChip(
         FilterChip(
             selected = selected != null && allLabel != null,
             onClick = { open = true },
-            modifier = Modifier.swipeAdjust(index, 40.dp, { i, n -> (i + n).coerceIn(0, choices.lastIndex) }) { i -> onSelect(choices[i]) },
+            // Swipe sideways to step through the choices, unless the chip row is too wide and must scroll instead.
+            modifier = if (LocalChipRowScrolls.current) Modifier
+            else Modifier.swipeAdjust(index, 40.dp, { i, n -> (i + n).coerceIn(0, choices.lastIndex) }) { i -> onSelect(choices[i]) },
             label = { Text(if (selected != null) "$title: ${selected.label}" else title, maxLines = 1) },
-            trailingIcon = { ExpandArrow(open, Modifier.size(18.dp)) },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (searchable) MenuSearch(query) { query = it }
@@ -75,7 +79,6 @@ fun MultiFilterChip(
             selected = selected.isNotEmpty(),
             onClick = { open = true },
             label = { Text(title, maxLines = 1) },
-            trailingIcon = { ExpandArrow(open, Modifier.size(18.dp)) },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (options.isEmpty()) {
@@ -114,3 +117,53 @@ private fun MenuSearch(query: String, onChange: (String) -> Unit) {
         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).width(260.dp),
     )
 }
+
+/**
+ * "Sort: Date ↓". Tapping the chip opens the list of sort types (picking one starts it in its usual direction);
+ * tapping the arrow flips between ascending (up) and descending (down: newest, largest, Z first).
+ * While the chip row fits on screen, swiping the chip sideways steps through the types.
+ */
+@Composable
+fun SortChip(
+    options: List<SortOption>,
+    selectedId: String,
+    descending: Boolean,
+    onSelect: (SortOption) -> Unit,
+    onFlip: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val index = options.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
+    Box {
+        FilterChip(
+            selected = false,
+            onClick = { open = true },
+            modifier = if (LocalChipRowScrolls.current) Modifier
+            else Modifier.swipeAdjust(index, 40.dp, { i, n -> (i + n).coerceIn(0, options.lastIndex) }) { i -> onSelect(options[i]) },
+            label = { Text("Sort: ${options[index].label}", maxLines = 1) },
+            trailingIcon = {
+                androidx.compose.material3.Icon(
+                    if (descending) androidx.compose.material.icons.Icons.Filled.ArrowDownward else androidx.compose.material.icons.Icons.Filled.ArrowUpward,
+                    contentDescription = if (descending) "Descending; tap for ascending" else "Ascending; tap for descending",
+                    tint = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(32.dp).clickable(onClick = onFlip).padding(6.dp),
+                )
+            },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            option.label,
+                            fontWeight = if (option.id == selectedId) androidx.compose.ui.text.font.FontWeight.Bold else null,
+                        )
+                    },
+                    onClick = { onSelect(option); open = false },
+                )
+            }
+        }
+    }
+}
+
+/** A sort type for [SortChip], with the direction it starts in when picked. */
+class SortOption(val id: String, val label: String, val descendingFirst: Boolean)

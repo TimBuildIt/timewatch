@@ -38,7 +38,7 @@ import com.timewatch.app.ui.components.rememberListTools
 import com.timewatch.app.ui.components.sideClickable
 
 /** Order of a list of rates (by amount or name). */
-enum class AmountSort(val label: String) { Low("Lowest first"), High("Highest first"), Name("Name") }
+enum class AmountSort(val label: String) { Amount("Amount"), Name("Name") }
 
 /**
  * A list of rates / mileage rates / taxes, laid out like every other list: pull down for search and sort,
@@ -62,20 +62,20 @@ fun <T> SimpleCatalogList(
     footer: LazyListScope.(selecting: Boolean) -> Unit = {},
 ) {
     val tools = rememberListTools(key)
-    var sort by rememberSaveable(key) { mutableStateOf(AmountSort.Low) }
+    var sort by rememberSaveable(key) { mutableStateOf(AmountSort.Amount) }
+    var descending by rememberSaveable(key) { mutableStateOf(false) }
     val sel = rememberListSelection(key)
     var confirmDelete by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = sel.active && com.timewatch.app.ui.LocalTabShown.current) { sel.clear() }
     val shown = all.filter { tools.matches(name(it), supporting(it)) }.let { list ->
         when (sort) {
-            AmountSort.Low -> list.sortedBy(amount)
-            AmountSort.High -> list.sortedByDescending(amount)
+            AmountSort.Amount -> list.sortedBy(amount)
             AmountSort.Name -> list.sortedBy { name(it).lowercase() }
-        }
+        }.let { if (descending) it.reversed() else it }
     }
     val order = shown.map(id)
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val filtered = sort != AmountSort.Low
+    val filtered = sort != AmountSort.Amount || descending
     if (filtered || tools.query.isNotBlank()) tools.shown = true
 
     Column(Modifier.fillMaxSize()) {
@@ -87,8 +87,14 @@ fun <T> SimpleCatalogList(
         Box(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.pullToReveal(tools), state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
                 if (tools.shown) item(key = "tools") {
-                    ListToolsPanel(tools, searchHint, filtered, onClear = { sort = AmountSort.Low }) {
-                        FilterMenuChip("Sort", AmountSort.entries.map { PickerOption(it.name, it.label) }, sort.name, { n -> sort = AmountSort.valueOf(n!!) }, allLabel = null)
+                    ListToolsPanel(tools, searchHint, filtered, onClear = { sort = AmountSort.Amount; descending = false }) {
+                        com.timewatch.app.ui.components.SortChip(
+                            AmountSort.entries.map { com.timewatch.app.ui.components.SortOption(it.name, it.label, false) },
+                            sort.name,
+                            descending,
+                            { o -> sort = AmountSort.valueOf(o.id); descending = false },
+                            { descending = !descending },
+                        )
                     }
                 }
                 if (shown.isEmpty()) {

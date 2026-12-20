@@ -114,7 +114,8 @@ fun InvoicesScreen() {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     // Pull down for search and the filters (styled like the calendar page's).
     val tools = com.timewatch.app.ui.components.rememberListTools("invoices")
-    var sort by rememberSaveable { mutableStateOf(InvoiceSort.Newest) }
+    var sort by rememberSaveable { mutableStateOf(InvoiceSort.Date) }
+    var descending by rememberSaveable { mutableStateOf(true) }
     var fromDay by rememberSaveable { mutableStateOf<String?>(null) }
     var toDay by rememberSaveable { mutableStateOf<String?>(null) }
     var pickRange by remember { mutableStateOf(false) }
@@ -169,9 +170,10 @@ fun InvoicesScreen() {
                     (typeFilter.isEmpty() || (if (inv.showAmounts) "Invoice" else "Report") in typeFilter) &&
                     tools.matches(inv.number, catalog.client(inv.clientId)?.name, inv.note, inv.checkNumber, inv.paidNote)
             },
+            descending,
         ) { catalog.client(it)?.name.orEmpty() }
     }
-    val filtered = from != null || clientFilter.isNotEmpty() || projectFilter.isNotEmpty() || taskFilter.isNotEmpty() || statusFilter.isNotEmpty() || typeFilter.isNotEmpty() || sort != InvoiceSort.Newest
+    val filtered = from != null || clientFilter.isNotEmpty() || projectFilter.isNotEmpty() || taskFilter.isNotEmpty() || statusFilter.isNotEmpty() || typeFilter.isNotEmpty() || sort != InvoiceSort.Date || !descending
     if (filtered || tools.query.isNotBlank()) tools.shown = true
     val sel = com.timewatch.app.ui.components.rememberListSelection("invoices")
     androidx.activity.compose.BackHandler(enabled = sel.active && com.timewatch.app.ui.LocalTabShown.current) { sel.clear() }
@@ -180,11 +182,11 @@ fun InvoicesScreen() {
     val scrollLabels: (Any) -> String? = { key ->
         shown?.firstOrNull { it.id == key }?.let { inv ->
             when (sort) {
-                InvoiceSort.Newest, InvoiceSort.Oldest -> Fmt.date(inv.issuedOn)
+                InvoiceSort.Date -> Fmt.date(inv.issuedOn)
                 InvoiceSort.Number -> inv.number
                 InvoiceSort.Client -> catalog.client(inv.clientId)?.name ?: "No client"
                 InvoiceSort.Amount -> formatMoney((inv.totalCents ?: 0) + inv.itemsCents + inv.taxCents, settings.currency)
-                InvoiceSort.Unpaid -> if (inv.paid) "Paid" else "Not paid"
+                InvoiceSort.Paid -> if (inv.paid) "Paid" else "Not paid"
             }
         }
     }
@@ -221,7 +223,7 @@ fun InvoicesScreen() {
                 com.timewatch.app.ui.components.ListToolsPanel(
                     tools, "Search number, client, notes", filtered,
                     onClear = {
-                        fromDay = null; toDay = null; clientFilter = emptyList(); projectFilter = emptyList(); taskFilter = emptyList(); statusFilter = emptyList(); typeFilter = emptyList(); sort = InvoiceSort.Newest
+                        fromDay = null; toDay = null; clientFilter = emptyList(); projectFilter = emptyList(); taskFilter = emptyList(); statusFilter = emptyList(); typeFilter = emptyList(); sort = InvoiceSort.Date; descending = true
                     },
                     moreChips = {
                         com.timewatch.app.ui.components.CompanyFilterChip()
@@ -248,9 +250,12 @@ fun InvoicesScreen() {
                             )
                         }) else null,
                     )
-                    com.timewatch.app.ui.components.FilterMenuChip(
-                        "Sort", InvoiceSort.entries.map { com.timewatch.app.ui.components.PickerOption(it.name, it.label) }, sort.name,
-                        { n -> sort = InvoiceSort.valueOf(n!!) }, allLabel = null,
+                    com.timewatch.app.ui.components.SortChip(
+                        InvoiceSort.entries.map { com.timewatch.app.ui.components.SortOption(it.name, it.label, it.descendingFirst) },
+                        sort.name,
+                        descending,
+                        { o -> sort = InvoiceSort.valueOf(o.id); descending = o.descendingFirst },
+                        { descending = !descending },
                     )
                 }
             }
@@ -542,20 +547,22 @@ private fun MarkPaidDialog(invoice: Invoice, editing: Boolean = false, onDismiss
 }
 
 /** Order of the invoice list. */
-private enum class InvoiceSort(val label: String) {
-    Newest("Newest first"), Oldest("Oldest first"), Number("Number"), Client("Client"), Amount("Amount (high to low)"), Unpaid("Unpaid first");
+private enum class InvoiceSort(val label: String, val descendingFirst: Boolean) {
+    Date("Date", true), Number("Number", false), Client("Client", false), Amount("Amount", true), Paid("Status", false);
 
-    fun apply(list: List<Invoice>, clientName: (String?) -> String): List<Invoice> {
+    /** Sorted by this, ascending or [descending]; ties go newest first. */
+    fun apply(list: List<Invoice>, descending: Boolean, clientName: (String?) -> String): List<Invoice> {
         val newest = compareByDescending<Invoice> { it.issuedOn }.thenByDescending { it.number }
-        return when (this) {
-            Newest -> list.sortedWith(newest)
-            Oldest -> list.sortedWith(compareBy<Invoice> { it.issuedOn }.thenBy { it.number })
+        val ascending: Comparator<Invoice> = when (this) {
+            Date -> compareBy<Invoice> { it.issuedOn }.thenBy { it.number }
             // Numbers compare by their digits, so INV-10 comes after INV-9.
-            Number -> list.sortedWith(compareBy<Invoice> { Regex("\\d+").findAll(it.number).lastOrNull()?.value?.toLongOrNull() ?: Long.MAX_VALUE }.thenBy { it.number })
-            Client -> list.sortedWith(compareBy<Invoice> { clientName(it.clientId).ifBlank { "\uFFFF" }.lowercase() }.then(newest))
-            Amount -> list.sortedWith(compareByDescending<Invoice> { (it.totalCents ?: 0) + it.itemsCents + it.taxCents }.then(newest))
-            Unpaid -> list.sortedWith(compareBy<Invoice> { it.paid }.then(newest))
+            Number -> compareBy<Invoice> { Regex("\\d+").findAll(it.number).lastOrNull()?.value?.toLongOrNull() ?: Long.MAX_VALUE }.thenBy { it.number }
+            Client -> compareBy { clientName(it.clientId).ifBlank { "\uFFFF" }.lowercase() }
+            Amount -> compareBy { (it.totalCents ?: 0) + it.itemsCents + it.taxCents }
+            // Ascending: not paid first.
+            Paid -> compareBy { it.paid }
         }
+        return list.sortedWith((if (descending) ascending.reversed() else ascending).then(newest))
     }
 }
 

@@ -150,7 +150,7 @@ fun ProjectsScreen() {
 // ---- Clients › projects › tasks
 
 /** How the client tree is ordered (clients, and the projects and tasks inside each). */
-private enum class TreeSort(val label: String) { Name("Name"), Hours("Most hours"), Billed("Most billed"), Unpaid("Most unpaid") }
+private enum class TreeSort(val label: String, val descendingFirst: Boolean) { Name("Name", false), Hours("Hours", true), Billed("Billed", true), Unpaid("Unpaid", true) }
 
 
 /** One line of the flattened tree. [key] is "Kind:id" for selectable lines. */
@@ -172,7 +172,8 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
     var adding by remember { mutableStateOf(false) }
     val tools = rememberListTools("clients")
     var sort by rememberSaveable { mutableStateOf(TreeSort.Name) }
-    // Two checkboxes: which items show. Not archived only, to start with.
+    var descending by rememberSaveable { mutableStateOf(false) }
+    // Two checkboxes: which items show. Normal only, to start with.
     var showActive by rememberSaveable { mutableStateOf(true) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     // The totals on each line: all time, or this year (plus anything still unpaid from before).
@@ -188,10 +189,10 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
     fun keep(archived: Boolean) = if (archived) showArchived else showActive
     fun <T> sorted(items: List<T>, name: (T) -> String, st: (T) -> ItemStats): List<T> = when (sort) {
         TreeSort.Name -> items.sortedBy { name(it).lowercase() }
-        TreeSort.Hours -> items.sortedByDescending { st(it).worked }
-        TreeSort.Billed -> items.sortedByDescending { st(it).amountCents }
-        TreeSort.Unpaid -> items.sortedByDescending { st(it).unpaidCents }
-    }
+        TreeSort.Hours -> items.sortedBy { st(it).worked }
+        TreeSort.Billed -> items.sortedBy { st(it).amountCents }
+        TreeSort.Unpaid -> items.sortedBy { st(it).unpaidCents }
+    }.let { if (descending) it.reversed() else it }
     val tasksOf = catalog.activeTasks.groupBy { it.projectId }
     val projectsOf = catalog.activeProjects.groupBy { it.clientId }
     fun taskHit(t: com.timewatch.shared.model.Task) = tools.matches(t.name)
@@ -277,7 +278,7 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
         }
         name?.let { PickedItem(kind, id, it) }
     }
-    val filtered = sort != TreeSort.Name || !showActive || showArchived
+    val filtered = sort != TreeSort.Name || descending || !showActive || showArchived
     if (filtered || searching) tools.shown = true
 
     /** Left: details (or pick it while selecting); right: open its children (or pick a range). */
@@ -290,14 +291,20 @@ private fun ClientTree(catalog: Catalog, currency: String, vm: CatalogViewModel,
     Box(Modifier.fillMaxSize()) {
     LazyColumn(Modifier.pullToReveal(tools), state = listState, contentPadding = PaddingValues(bottom = 88.dp)) {
         if (tools.shown) item(key = "tools") {
-            ListToolsPanel(tools, "Search clients, projects and tasks", filtered, onClear = { sort = TreeSort.Name; showActive = true; showArchived = false }) {
-                FilterMenuChip("Sort", TreeSort.entries.map { PickerOption(it.name, it.label) }, sort.name, { n -> sort = TreeSort.valueOf(n!!) }, allLabel = null)
+            ListToolsPanel(tools, "Search clients, projects and tasks", filtered, onClear = { sort = TreeSort.Name; descending = false; showActive = true; showArchived = false }) {
+                com.timewatch.app.ui.components.SortChip(
+                    TreeSort.entries.map { com.timewatch.app.ui.components.SortOption(it.name, it.label, it.descendingFirst) },
+                    sort.name,
+                    descending,
+                    { o -> sort = TreeSort.valueOf(o.id); descending = o.descendingFirst },
+                    { descending = !descending },
+                )
                 StatusChip(showActive, showArchived, onActive = { showActive = it }, onArchived = { showArchived = it })
                 // Just switches; it isn't a filter, so it never lights up.
                 androidx.compose.material3.FilterChip(
                     selected = false,
                     onClick = { yearToDate = !yearToDate },
-                    label = { Text(if (yearToDate) "Totals: This year" else "Totals: Lifetime", maxLines = 1) },
+                    label = { Text(if (yearToDate) "Totals: YTD" else "Totals: Lifetime", maxLines = 1) },
                     leadingIcon = { Icon(Icons.Filled.SwapHoriz, contentDescription = null, Modifier.size(18.dp)) },
                 )
             }
@@ -993,13 +1000,13 @@ private fun <T : Any> NewAmountDialog(
     )
 }
 
-/** Status: a menu with two checkboxes, Not archived (on to start with) and Archived. Lit up when changed. */
+/** Status: a menu with two checkboxes, Normal (on to start with) and Archived. Lit up when changed. */
 @Composable
 private fun StatusChip(active: Boolean, archived: Boolean, onActive: (Boolean) -> Unit, onArchived: (Boolean) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val label = when {
         active && archived -> "Status: All"
-        active -> "Status: Not archived"
+        active -> "Status"
         archived -> "Status: Archived"
         else -> "Status: None"
     }
@@ -1008,10 +1015,9 @@ private fun StatusChip(active: Boolean, archived: Boolean, onActive: (Boolean) -
             selected = !active || archived,
             onClick = { open = true },
             label = { Text(label, maxLines = 1) },
-            trailingIcon = { com.timewatch.app.ui.components.ExpandArrow(open, Modifier.size(18.dp)) },
         )
         androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }) {
-            listOf("Not archived" to active, "Archived" to archived).forEachIndexed { i, (text, checked) ->
+            listOf("Normal" to active, "Archived" to archived).forEachIndexed { i, (text, checked) ->
                 androidx.compose.material3.DropdownMenuItem(
                     leadingIcon = { Checkbox(checked = checked, onCheckedChange = null) },
                     text = { Text(text) },

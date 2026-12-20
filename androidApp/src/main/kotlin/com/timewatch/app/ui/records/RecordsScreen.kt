@@ -3,7 +3,6 @@ package com.timewatch.app.ui.records
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,7 +25,6 @@ import androidx.compose.material.icons.filled.FilterAltOff
 import com.timewatch.shared.time.TimeRange
 import kotlinx.datetime.Instant
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -85,11 +83,11 @@ import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 import kotlin.time.Duration
 
-enum class SortOrder(val label: String) {
-    Newest("Newest first"),
-    Oldest("Oldest first"),
-    Longest("Longest first"),
-    ByClient("By client"),
+/** How the list is sorted; the direction is kept apart (see [SortChip]). */
+enum class SortOrder(val label: String, val descendingFirst: Boolean) {
+    Date("Date", true),
+    Length("Length", true),
+    ByClient("Client", false),
 }
 
 private class Section(val key: String, val title: String?, val total: Duration, val entries: List<TimeEntry>)
@@ -114,7 +112,8 @@ fun RecordsScreen() {
     var projectFilter by rememberSaveable { mutableStateOf(listOf<String>()) }
     var taskFilter by rememberSaveable { mutableStateOf(listOf<String>()) }
     var statusFilter by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var sort by rememberSaveable { mutableStateOf(SortOrder.Newest) }
+    var sort by rememberSaveable { mutableStateOf(SortOrder.Date) }
+    var descending by rememberSaveable { mutableStateOf(true) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var pickRange by remember { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -185,15 +184,15 @@ fun RecordsScreen() {
     fun workedInList(e: TimeEntry) = sheet.entryWorked(e.id, listFrom, listToExclusive)
 
     val sections: List<Section> = when (sort) {
-        SortOrder.Newest, SortOrder.Oldest -> {
+        SortOrder.Date -> {
             val byDay = listed.groupBy { periods.dateOf(it.start).coerceAtLeast(listFrom) }
-            val days = if (sort == SortOrder.Newest) byDay.keys.sortedDescending() else byDay.keys.sorted()
+            val days = if (descending) byDay.keys.sortedDescending() else byDay.keys.sorted()
             days.map { d ->
-                val list = byDay.getValue(d).sortedBy { it.start }.let { if (sort == SortOrder.Newest) it.reversed() else it }
+                val list = byDay.getValue(d).sortedBy { it.start }.let { if (descending) it.reversed() else it }
                 Section("d$d", Fmt.dayLong(d), daily[d] ?: Duration.ZERO, list)
             }
         }
-        SortOrder.Longest -> listOf(Section("all", null, total, listed.sortedByDescending { workedInList(it) }))
+        SortOrder.Length -> listOf(Section("all", null, total, listed.sortedBy { workedInList(it) }.let { if (descending) it.reversed() else it }))
         SortOrder.ByClient -> listed.groupBy { it.work.clientId }
             .map { (clientId, list) ->
                 Section(
@@ -204,16 +203,17 @@ fun RecordsScreen() {
                 )
             }
             .sortedBy { it.title?.lowercase() }
+            .let { if (descending) it.reversed() else it }
     }
 
     // What the scroll slider's popup says for each line, following the sort.
-    val scrollLabels: Map<Any, String> = remember(sections, sort) {
+    val scrollLabels: Map<Any, String> = remember(sections, sort, descending) {
         buildMap {
             sections.forEach { s ->
                 val day = s.key.removePrefix("d").takeIf { s.key.startsWith("d") }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
                 fun label(e: TimeEntry?): String? = when (sort) {
-                    SortOrder.Newest, SortOrder.Oldest -> day?.let(Fmt::date)
-                    SortOrder.Longest -> e?.let { workedInList(it).formatHm() }
+                    SortOrder.Date -> day?.let(Fmt::date)
+                    SortOrder.Length -> e?.let { workedInList(it).formatHm() }
                     SortOrder.ByClient -> s.title
                 }
                 label(null)?.let { put("h-${s.key}", it) }
@@ -271,10 +271,12 @@ fun RecordsScreen() {
     }
     val clientColors = remember(visibleClients) { com.timewatch.app.ui.components.ClientPalette.assign(visibleClients) }
     val days = CalendarDays(periods, today, dayTotals, selection, settings.currency, ::tap, coloring, clientDays, clientColors)
+    // Follows the pager while it is dragged, so the title changes as the next period slides in.
+    val titleFrom = periodStart(shifted(anchor, pager.currentPage - CAL_CENTER))
     val title = when (mode) {
-        CalendarMode.Week -> "${Fmt.dayShort(visibleFrom)} – ${Fmt.dayShort(visibleTo.minus(1, DateTimeUnit.DAY))}"
-        CalendarMode.Month -> Fmt.monthYear(visibleFrom)
-        CalendarMode.Year -> visibleFrom.year.toString()
+        CalendarMode.Week -> "${Fmt.dayShort(titleFrom)} – ${Fmt.dayShort(titleFrom.plus(6, DateTimeUnit.DAY))}"
+        CalendarMode.Month -> Fmt.monthYear(titleFrom)
+        CalendarMode.Year -> titleFrom.year.toString()
     }
 
     // Options for the filters narrow down as clients / projects are picked.
@@ -427,7 +429,19 @@ fun RecordsScreen() {
             item {
                 Column {
                 // Follows the finger and slides to the next week / month / year.
-                androidx.compose.foundation.pager.HorizontalPager(pager, beyondViewportPageCount = 1, verticalAlignment = Alignment.Top) { page ->
+                androidx.compose.foundation.pager.HorizontalPager(
+                    pager,
+                    beyondViewportPageCount = 1,
+                    verticalAlignment = Alignment.Top,
+                    // Let go and it glides the rest of the way rather than snapping.
+                    flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(
+                        pager,
+                        snapAnimationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                            stiffness = androidx.compose.animation.core.Spring.StiffnessVeryLow * 2,
+                        ),
+                    ),
+                ) { page ->
                 val pageFrom = periodStart(shifted(anchor, page - CAL_CENTER))
                 when (mode) {
                     CalendarMode.Week -> WeekCalendar(pageFrom, days)
@@ -461,11 +475,7 @@ fun RecordsScreen() {
             // Row 1: date range (tap to pick it by hand) and sort.
             item {
                 Column {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                com.timewatch.app.ui.components.ChipRow(contentPadding = 16.dp) {
                     FilterChip(
                         selected = selection != null || showAll,
                         onClick = { pickRange = true },
@@ -484,12 +494,12 @@ fun RecordsScreen() {
                         onClick = { if (showAll) showAll = false else { select(null, null); showAll = true } },
                         label = { Text("All") },
                     )
-                    FilterMenuChip(
-                        "Sort",
-                        SortOrder.entries.map { PickerOption(it.name, it.label) },
+                    com.timewatch.app.ui.components.SortChip(
+                        SortOrder.entries.map { com.timewatch.app.ui.components.SortOption(it.name, it.label, it.descendingFirst) },
                         sort.name,
-                        { name -> sort = SortOrder.entries.first { it.name == name } },
-                        allLabel = null,
+                        descending,
+                        { o -> sort = SortOrder.valueOf(o.id); descending = o.descendingFirst },
+                        { descending = !descending },
                     )
                     FilterChip(
                         selected = searching,
@@ -513,10 +523,7 @@ fun RecordsScreen() {
             }
             // Row 2: filters (any number of each).
             item {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                com.timewatch.app.ui.components.ChipRow(contentPadding = 16.dp) {
                     com.timewatch.app.ui.components.CompanyFilterChip()
                     MultiFilterChip("Client", clientOptions, clientFilter) { picked ->
                         clientFilter = picked
@@ -577,7 +584,7 @@ fun RecordsScreen() {
                         periods.timeZone,
                         catalog,
                         settings.currency,
-                        showDate = sort == SortOrder.Longest || sort == SortOrder.ByClient,
+                        showDate = sort == SortOrder.Length || sort == SortOrder.ByClient,
                         // While selecting: the left half toggles this entry; the right half selects (or, on a
                         // selected entry, unselects) every entry from the last one tapped down to this one.
                         onClickSide = { right ->

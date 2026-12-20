@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -127,9 +129,16 @@ private fun Modifier.dayBackground(date: LocalDate, days: CalendarDays, colors: 
 private fun shortMoney(cents: Long, currency: String) = formatMoney((cents + 50) / 100 * 100, currency).removeSuffix(".00")
 
 @Composable
-fun WeekdayHeader(days: CalendarDays, small: Boolean = false) {
+fun WeekdayHeader(days: CalendarDays, small: Boolean = false, leading: androidx.compose.ui.unit.Dp = 0.dp) {
     val start = days.periods.weekStart(days.today)
     Row(Modifier.fillMaxWidth()) {
+        if (leading > 0.dp) Text(
+            "Wk",
+            modifier = Modifier.width(leading),
+            textAlign = TextAlign.Center,
+            fontSize = if (small) 9.sp else 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         (0 until 7).forEach { i ->
             val label = Fmt.weekday(start.plus(i, DateTimeUnit.DAY))
             Text(
@@ -158,18 +167,47 @@ fun WeekCalendar(weekStart: LocalDate, days: CalendarDays) {
     }
 }
 
+private val WEEK_COLUMN = 46.dp
+
+/**
+ * The month view: always six weeks, so every month is the same height. Days of the months either side are
+ * shown faded. Each week starts with its number and its totals.
+ */
 @Composable
 fun MonthCalendar(month: LocalDate, days: CalendarDays) {
+    val first = LocalDate(month.year, month.month, 1)
+    val start = days.periods.weekStart(first)
     Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        WeekdayHeader(days)
-        monthCells(month, days.periods).chunked(7).forEach { week ->
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        WeekdayHeader(days, leading = WEEK_COLUMN)
+        (0 until 6).forEach { w ->
+            val weekStart = start.plus(w * 7, DateTimeUnit.DAY)
+            val week = (0 until 7).map { weekStart.plus(it, DateTimeUnit.DAY) }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                WeekTotals(week, days)
                 week.forEach { date ->
-                    Box(Modifier.weight(1f).aspectRatio(0.72f)) {
-                        if (date != null) DayCell(date, days)
+                    Box(Modifier.weight(1f).aspectRatio(0.72f).alpha(if (date.month == first.month) 1f else 0.4f)) {
+                        DayCell(date, days)
                     }
                 }
             }
+        }
+    }
+}
+
+/** A week's number (by the ISO rule: the week of its Thursday) with its hours and amount. */
+@Composable
+private fun WeekTotals(week: List<LocalDate>, days: CalendarDays) {
+    val thursday = week.first { it.dayOfWeek == kotlinx.datetime.DayOfWeek.THURSDAY }
+    val number = (thursday.dayOfYear - 1) / 7 + 1
+    val totals = week.mapNotNull(days::of)
+    val worked = totals.fold(Duration.ZERO) { t, d -> t + d.worked }
+    val cents = totals.mapNotNull { it.amountCents }.takeIf { it.isNotEmpty() }?.sum()
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.width(WEEK_COLUMN - 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("$number", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        if (worked > Duration.ZERO) {
+            Text(worked.formatHm(), fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            cents?.let { Text(shortMoney(it, days.currency), fontSize = 10.sp, lineHeight = 11.sp, color = muted, maxLines = 1) }
         }
     }
 }
@@ -218,12 +256,31 @@ fun YearCalendar(year: Int, days: CalendarDays, onMonthClick: (LocalDate) -> Uni
                     val cells = remember(first, days.periods) { monthCells(first, days.periods) }
                     val rows = cells.size / 7
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            Fmt.monthShort(first),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.fillMaxWidth().clickable { onMonthClick(first) }.padding(vertical = 2.dp),
-                        )
+                        // The month's name with its total hours beside it.
+                        val worked = cells.filterNotNull().fold(Duration.ZERO) { t, d -> t + (days.of(d)?.worked ?: Duration.ZERO) }
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onMonthClick(first) }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            Text(
+                                Fmt.monthShort(first),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (worked > Duration.ZERO) Column(horizontalAlignment = Alignment.End) {
+                                Text(worked.formatHm(), fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                cells.filterNotNull().mapNotNull { days.of(it)?.amountCents }.takeIf { it.isNotEmpty() }?.sum()?.let {
+                                    Text(
+                                        shortMoney(it, days.currency),
+                                        fontSize = 10.sp,
+                                        lineHeight = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                         WeekdayHeader(days, small = true)
                         Canvas(
                             Modifier
