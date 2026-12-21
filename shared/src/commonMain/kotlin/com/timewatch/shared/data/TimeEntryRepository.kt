@@ -126,7 +126,11 @@ class TimeEntryRepository(
         }
     }
 
-    /** Punch out now, or at an earlier [at] time ("Stopped at"). Ends a running break too. */
+    /**
+     * Punch out now, or at an earlier [at] time ("Stopped at"). If a break is running, the entry
+     * ends when the break started and the break is dropped, so a break left running overnight
+     * doesn't turn into hours of break.
+     */
     suspend fun punchOut(accountId: String, at: Instant? = null) = withContext(ioContext) {
         val now = clock.now()
         val end = at ?: now
@@ -137,10 +141,10 @@ class TimeEntryRepository(
             if (end.ms < running.start_at) {
                 throw TimeTrackingException("The end time is before you punched in.")
             }
-            pauses.selectForEntry(running.id).executeAsList()
-                .filter { it.end_at == null }
-                .forEach { pauses.updateEnd(maxOf(it.start_at, end.ms), now.ms, it.id) }
-            entries.updateEnd(end.ms, now.ms, running.id)
+            val active = pauses.selectForEntry(running.id).executeAsList().filter { it.end_at == null }
+            active.forEach { pauses.softDeleteById(now.ms, it.id) }
+            val endMs = (active.minOfOrNull { it.start_at } ?: end.ms).coerceAtMost(end.ms)
+            entries.updateEnd(endMs, now.ms, running.id)
         }
     }
 

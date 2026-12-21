@@ -1,3 +1,6 @@
+## 1.0.2
+- Punching out while on a break ends the entry when the break started, so a break left running overnight no longer adds hours of break
+
 ## 1.0.1
 - Clients tab: the small arrow under a name points down while that row's details are open; the arrow at the end of the row points down while its projects or tasks are showing. Tasks get the small arrow too
 

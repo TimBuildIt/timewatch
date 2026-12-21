@@ -72,7 +72,8 @@ class TimeEntryRepositoryTest {
         clock.advance(10.minutes)
         repo.punchOut(account)
         val e = repo.observeRange(account, everything).first().single()
-        assertTrue(e.pauses.none { it.isActive })
+        assertTrue(e.pauses.isEmpty())
+        assertEquals(clock.now - 10.minutes, e.end)
         assertEquals(1.hours, e.worked(clock.now))
     }
 
