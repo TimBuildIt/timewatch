@@ -245,7 +245,7 @@ object CsvExporter {
             "", if (options.showNotes) "" else null,
         )
         val extras = options.extras
-        if (extras.items.isNotEmpty() || extras.taxCents > 0) {
+        if (!extras.isEmpty) {
             appendLine()
             line("Item", "Quantity", "Unit price", "Markup", "Taxable", "Amount")
             extras.items.forEach { i ->
@@ -256,7 +256,8 @@ object CsvExporter {
                 )
             }
             if (extras.taxCents > 0) line(extras.taxLabel(), "", "", "", "", formatMoney(extras.taxCents, currency))
-            line("Invoice total", "", "", "", "", formatMoney((report.totalAmountCents ?: 0) + extras.itemsCents + extras.taxCents, currency))
+            if (extras.adjustCents != 0L) line(extras.adjustLabel(), "", "", "", "", formatMoney(extras.adjustCents, currency))
+            line("Invoice total", "", "", "", "", formatMoney(extras.totalCents, currency))
         }
     }
 

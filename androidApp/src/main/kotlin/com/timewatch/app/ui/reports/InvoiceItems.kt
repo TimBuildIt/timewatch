@@ -1,6 +1,11 @@
 package com.timewatch.app.ui.reports
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -111,7 +116,19 @@ fun InvoiceItemsCard(
     currency: String,
     onChange: (InvoiceExtras) -> Unit,
 ) {
-    val drafts = remember { mutableStateListOf<ItemDraft>() }
+    // An invoice being edited starts with its own items.
+    val drafts = remember {
+        mutableStateListOf<ItemDraft>().apply {
+            extras.items.forEach { i ->
+                add(
+                    ItemDraft(
+                        newKey(), i.description, com.timewatch.shared.model.formatThousandths(i.quantityThousandths), centsText(i.unitCents),
+                        if (i.markupThousandths == 0L) "" else com.timewatch.shared.model.formatThousandths(i.markupThousandths), i.taxable,
+                    ),
+                )
+            }
+        }
+    }
     val currentExtras by rememberUpdatedState(extras)
     fun publish() = onChange(currentExtras.copy(items = drafts.mapNotNull { it.toItem() }))
     fun update(i: Int, d: ItemDraft) { drafts[i] = d; publish() }
@@ -148,7 +165,7 @@ fun InvoiceItemsCard(
                 if (extras.taxPercentThousandths != null) {
                     Total("${extras.taxLabel()} on ${formatMoney(extras.taxableCents, currency)}", extras.taxCents, currency)
                 }
-                Total("Invoice total", workCents + extras.itemsCents + extras.taxCents, currency, bold = true)
+                DiscountAndTotal(extras.copy(timeCents = workCents), currency) { onChange(currentExtras.copy(adjustCents = it)) }
             }
         }
     }
@@ -301,4 +318,104 @@ private fun Total(label: String, cents: Long, currency: String, bold: Boolean = 
         Text(label, modifier = Modifier.weight(1f), fontWeight = if (bold) FontWeight.Bold else null, color = if (bold) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
         Text(formatMoney(cents, currency), fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold)
     }
+}
+
+/** 1234 → "12.34", for a field holding an amount. */
+internal fun centsText(cents: Long): String =
+    (if (cents < 0) "-" else "") + "${kotlin.math.abs(cents) / 100}.${(kotlin.math.abs(cents) % 100).toString().padStart(2, '0')}"
+
+/**
+ * The discount and the invoice total, tied together: typing a discount percent sets the total, and
+ * typing a total (to round it) shows the discount that makes it. The difference is kept in cents
+ * ([InvoiceExtras.adjustCents]). While the discount was typed as a percent it stays that percent when
+ * items change; a typed total stays that total.
+ */
+@Composable
+private fun DiscountAndTotal(extras: InvoiceExtras, currency: String, onAdjust: (Long) -> Unit) {
+    val base = extras.beforeAdjustCents
+    val total = extras.totalCents
+    val currentAdjust by rememberUpdatedState(onAdjust)
+    // What was typed last: a percent (kept as items change) or a total (kept as items change).
+    var keptPercent by remember { mutableStateOf<Long?>(null) }
+    var keptTotal by remember { mutableStateOf<Long?>(null) }
+    androidx.compose.runtime.LaunchedEffect(base) {
+        keptPercent?.let { pct -> currentAdjust(-com.timewatch.shared.model.taxAmount(base, pct)) }
+        keptTotal?.let { t -> currentAdjust(t - base) }
+    }
+    val pctShown = extras.discountThousandths?.let { if (extras.adjustCents == 0L) "" else com.timewatch.shared.model.formatThousandths(roundTo10(it)) }.orEmpty()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Discount", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (extras.adjustCents != 0L) Text(formatMoney(extras.adjustCents, currency), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (extras.adjustCents != 0L) {
+            Icon(
+                Icons.Filled.Close, contentDescription = "Remove discount",
+                modifier = Modifier.padding(end = 8.dp).size(20.dp).clickable { keptPercent = null; keptTotal = null; onAdjust(0) },
+            )
+        }
+        AmountField(
+            shown = pctShown,
+            suffix = "%",
+            width = 120,
+            valid = { t -> t.isBlank() || parsePercentToThousandths(t)?.let { it <= 100_000 } == true },
+        ) { t ->
+            val pct = if (t.isBlank()) 0L else parsePercentToThousandths(t)?.takeIf { it <= 100_000 } ?: return@AmountField
+            keptPercent = pct; keptTotal = null
+            onAdjust(-com.timewatch.shared.model.taxAmount(base, pct))
+        }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Invoice total", fontWeight = FontWeight.Bold)
+            Text("Type a total to round it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        AmountField(shown = centsText(total), prefix = currency, width = 150, bold = true, valid = { parseMoneyToCents(it) != null }) { t ->
+            val cents = parseMoneyToCents(t) ?: return@AmountField
+            keptTotal = cents; keptPercent = null
+            onAdjust(cents - base)
+        }
+    }
+}
+
+private fun roundTo10(thousandths: Long): Long = if (thousandths >= 0) (thousandths + 5) / 10 * 10 else -((-thousandths + 5) / 10 * 10)
+
+/**
+ * A number box that shows [shown] until it is tapped; tapping selects it all so typing replaces it.
+ * Each change goes to [onType]; leaving the box shows [shown] again.
+ */
+@Composable
+private fun AmountField(
+    shown: String,
+    width: Int,
+    prefix: String? = null,
+    suffix: String? = null,
+    bold: Boolean = false,
+    valid: (String) -> Boolean,
+    onType: (String) -> Unit,
+) {
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(shown)) }
+    var focused by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(shown) { if (!focused) field = androidx.compose.ui.text.input.TextFieldValue(shown) }
+    // Select all after the tap has placed the cursor.
+    androidx.compose.runtime.LaunchedEffect(focused) {
+        if (focused) {
+            kotlinx.coroutines.delay(60)
+            field = field.copy(selection = androidx.compose.ui.text.TextRange(0, field.text.length))
+        }
+    }
+    OutlinedTextField(
+        field,
+        { v -> val changed = v.text != field.text; field = v; if (changed) onType(v.text) },
+        singleLine = true,
+        prefix = prefix?.let { { Text(it) } },
+        suffix = suffix?.let { { Text(it) } },
+        isError = !valid(field.text),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = if (bold) FontWeight.Bold else null, textAlign = TextAlign.End),
+        modifier = Modifier.width(width.dp).onFocusChanged {
+            if (!it.isFocused && focused) field = androidx.compose.ui.text.input.TextFieldValue(shown)
+            focused = it.isFocused
+        },
+    )
 }

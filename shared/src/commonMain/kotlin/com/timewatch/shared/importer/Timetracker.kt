@@ -144,6 +144,14 @@ class TimetrackerImporter(
                         if (paid) "paid" else "invoiced",
                         1, 1, "", key, now, now,
                     )
+                    val paidCents = (inv.paid * 100).roundToLong()
+                    if (paidCents > 0 || paid) {
+                        // What was paid, as one payment on the invoice date.
+                        db.invoicePaymentQueries.insert(
+                            newId(), accountId, it, (inv.created ?: times.minOfOrNull { t -> t.start.date } ?: LocalDate(1970, 1, 1)).toString(),
+                            paidCents, "", "", now, now,
+                        )
+                    }
                     invoicesAdded++
                 }
                 inv.timeKeys.forEach { invoiceOf[it] = id to paid }

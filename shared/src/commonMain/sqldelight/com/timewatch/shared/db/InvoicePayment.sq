@@ -1,0 +1,42 @@
+-- A payment toward an invoice. The invoice is paid once its payments add up to its total.
+CREATE TABLE invoice_payment (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES server_account(id),
+    invoice_id TEXT NOT NULL REFERENCES invoice(id),
+    -- ISO date (yyyy-mm-dd), local to the user.
+    paid_on TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    check_number TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX invoice_payment_invoice ON invoice_payment(invoice_id, paid_on);
+
+selectForInvoice:
+SELECT * FROM invoice_payment WHERE invoice_id = ? AND deleted_at IS NULL ORDER BY paid_on, created_at;
+
+selectForAccount:
+SELECT * FROM invoice_payment WHERE account_id = ? AND deleted_at IS NULL ORDER BY paid_on, created_at;
+
+selectById:
+SELECT * FROM invoice_payment WHERE id = ?;
+
+insert:
+INSERT INTO invoice_payment (id, account_id, invoice_id, paid_on, amount_cents, check_number, note, created_at, updated_at, deleted_at, pending_sync)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1);
+
+update:
+UPDATE invoice_payment SET paid_on = :paidOn, amount_cents = :amountCents, check_number = :checkNumber, note = :note,
+    updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;
+
+softDelete:
+UPDATE invoice_payment SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1 WHERE id = :id;
+
+softDeleteForInvoice:
+UPDATE invoice_payment SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync = 1
+WHERE invoice_id = :invoiceId AND deleted_at IS NULL;

@@ -4,6 +4,7 @@ wipeAll {
     DELETE FROM time_pause;
     DELETE FROM time_entry;
     DELETE FROM invoice_item;
+    DELETE FROM invoice_payment;
     DELETE FROM invoice;
     DELETE FROM task;
     DELETE FROM project;

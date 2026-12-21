@@ -163,7 +163,7 @@ class DatabaseBackup(private val context: Context, private val container: AppCon
 }
 
 /** Tables whose rows belong to one company (by account_id). */
-private val COMPANY_TABLES = listOf("time_entry", "invoice_item", "invoice", "task", "project", "client", "rate", "mileage_rate", "tax_rate")
+private val COMPANY_TABLES = listOf("time_entry", "invoice_item", "invoice_payment", "invoice", "task", "project", "client", "rate", "mileage_rate", "tax_rate")
 
 /** The backups the Import button understands. */
 enum class ImportKind(val app: String, val file: String, val effect: String) {

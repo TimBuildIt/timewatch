@@ -101,33 +101,48 @@ private val ALL_TIME = com.timewatch.shared.time.TimeRange(
 
 private const val ALL = "all"
 
-/** Make a new invoice: pick a period, client and status, preview it, then save it to the history. */
+/** An invoice opened for editing in [InvoiceBuilder]: its line items and entries as saved. */
+data class InvoiceEdit(val invoice: com.timewatch.shared.model.Invoice, val extras: com.timewatch.shared.model.InvoiceExtras, val entryIds: List<String>)
+
+/**
+ * Make a new invoice: pick a period, client and status, preview it, then save it to the history.
+ * With [edit], changes that invoice instead: it starts with the invoice's own entries, items and settings.
+ */
 @Composable
-fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest? = null) {
+fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest? = null, edit: InvoiceEdit? = null) {
+    val editing = edit?.invoice
     val vm = appViewModel { EntriesViewModel(it) }
     val context = LocalContext.current
     val container = (context.applicationContext as TimewatchApp).container
     val catalogVm = appViewModel { CatalogViewModel(it) }
-    val catalog by catalogVm.working.collectAsStateWithLifecycle()
-    val accountId by container.workingAccountId.collectAsStateWithLifecycle()
+    val workingCatalog by catalogVm.working.collectAsStateWithLifecycle()
+    val workingAccount by container.workingAccountId.collectAsStateWithLifecycle()
+    val catalogs by container.catalogs.collectAsStateWithLifecycle()
+    // An invoice being edited stays in its own company.
+    val accountId = editing?.accountId ?: workingAccount
+    val catalog = if (editing != null) catalogs[editing.accountId] ?: workingCatalog else workingCatalog
     val settings by vm.settings.collectAsStateWithLifecycle()
     val periods = remember(settings) { vm.periods }
     val now by rememberNow()
     val today = periods.dateOf(now)
 
-    var period by rememberSaveable { mutableStateOf(if (preset != null) ReportPeriod.Custom else ReportPeriod.All) }
-    var customFrom by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(preset?.from ?: periods.monthStart(today)) }
-    var customTo by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(preset?.to ?: today) }
-    var clientId by rememberSaveable { mutableStateOf(preset?.clientId) }
+    val editRange = editing?.let { i -> i.periodFrom?.let { f -> i.periodTo?.let { t -> f to t } } }
+    var period by rememberSaveable { mutableStateOf(if (preset != null || editRange != null) ReportPeriod.Custom else ReportPeriod.All) }
+    var customFrom by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(editRange?.first ?: preset?.from ?: periods.monthStart(today)) }
+    var customTo by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(editRange?.second ?: preset?.to ?: today) }
+    var clientId by rememberSaveable { mutableStateOf(if (editing != null) editing.clientId else preset?.clientId) }
     // Only these entries (picked on the calendar); null: every entry that matches.
-    var onlyIds by rememberSaveable { mutableStateOf(preset?.entryIds) }
+    var onlyIds by rememberSaveable { mutableStateOf(edit?.entryIds ?: preset?.entryIds) }
     var projectId by rememberSaveable { mutableStateOf<String?>(null) }
     var taskId by rememberSaveable { mutableStateOf<String?>(null) }
     // New invoices are normally for work not invoiced yet.
-    var status by rememberSaveable { mutableStateOf(if (preset != null) ALL else BillingStatus.Unbilled.name) }
-    var number by rememberSaveable { mutableStateOf("") }
+    var status by rememberSaveable { mutableStateOf(if (preset != null || editing != null) ALL else BillingStatus.Unbilled.name) }
+    var number by rememberSaveable { mutableStateOf(editing?.number.orEmpty()) }
+    var issuedOn by rememberSaveable(stateSaver = LocalDateSaver) { mutableStateOf(editing?.issuedOn ?: today) }
+    // The invoice's own note (payments have their own).
+    var note by rememberSaveable { mutableStateOf(editing?.note.orEmpty()) }
     // Each company numbers its own invoices; switching company clears choices that belong to the other one.
-    var numberFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var numberFor by rememberSaveable { mutableStateOf(editing?.accountId) }
     LaunchedEffect(accountId) {
         if (numberFor != null && numberFor != accountId) { clientId = null; projectId = null; taskId = null; onlyIds = null; number = "" }
         if (number.isEmpty()) number = container.invoices.suggestNumber(accountId)
@@ -137,13 +152,13 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
     var dontAskAgain by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     BackHandler(enabled = com.timewatch.app.ui.LocalTabShown.current, onBack = onBack)
-    var showAmounts by rememberSaveable { mutableStateOf(true) }
+    var showAmounts by rememberSaveable { mutableStateOf(editing?.showAmounts ?: true) }
     // A "report" is an invoice without dollar amounts: saved and numbered the same, shown as a report.
     val kind = if (showAmounts) "Invoice" else "Report"
-    var showNotes by rememberSaveable { mutableStateOf(true) }
-    var groupBy by rememberSaveable { mutableStateOf(com.timewatch.shared.report.ReportGrouping.None) }
+    var showNotes by rememberSaveable { mutableStateOf(editing?.showNotes ?: true) }
+    var groupBy by rememberSaveable { mutableStateOf(editing?.groupBy ?: com.timewatch.shared.report.ReportGrouping.None) }
     var pickRange by remember { mutableStateOf(false) }
-    var draftExtras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
+    var draftExtras by remember { mutableStateOf(edit?.extras ?: com.timewatch.shared.model.InvoiceExtras()) }
     var editingEntry by remember { mutableStateOf<com.timewatch.shared.model.TimeEntry?>(null) }
     var showSettings by remember { mutableStateOf(false) }
 
@@ -151,7 +166,7 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
     val range = remember(period, customFrom, customTo, periods) {
         if (period == ReportPeriod.Custom) periods.dates(periods.weekStart(customFrom), customTo.plus(1, DateTimeUnit.DAY)) else ALL_TIME
     }
-    val entries by remember(range) { vm.observeWorking(range) }.collectAsStateWithLifecycle(emptyList())
+    val entries by remember(range, editing) { if (editing != null) vm.observeAccount(editing.accountId, range) else vm.observeWorking(range) }.collectAsStateWithLifecycle(emptyList())
     val clientName = catalog.client(clientId)?.name
     val matches = { e: com.timewatch.shared.model.TimeEntry ->
         (onlyIds == null || e.id in onlyIds.orEmpty()) &&
@@ -169,22 +184,30 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
     val report = remember(sheet, from, to, clientId, projectId, taskId, status, periods, number, onlyIds) {
         ReportBuilder.build(sheet, from, to, catalog, clientName, matches).copy(invoiceNumber = number.trim().ifEmpty { null })
     }
-    // The line items and tax, with this report's time (taxed when the tax applies to time).
-    val extras = draftExtras.copy(timeCents = report.totalAmountCents ?: 0)
     // Running entries aren't finished, so they never go on an invoice.
     val invoiceIds = report.rows.filter { it.end != null }.map { it.entryId }
+    // What the time comes to. An invoice being edited keeps the amount it was saved with while its
+    // entries stay the same (imported invoices often have entries without rates); changing the
+    // entries works it out again.
+    val savedIds = remember(edit) { edit?.entryIds?.toSet() }
+    val timeCents = if (edit != null && invoiceIds.toSet() == savedIds) edit.extras.timeCents.takeIf { editing?.totalCents != null } else report.totalAmountCents
+    // The line items and tax, with this time (taxed when the tax applies to time).
+    val extras = draftExtras.copy(timeCents = timeCents ?: 0)
     val options = settings.exportOptions(context, showAmounts, showNotes, extras, catalog.client(clientId)?.contact ?: com.timewatch.shared.model.ContactInfo(), groupBy = groupBy)
     val canExport = report.rows.isNotEmpty() || extras.items.isNotEmpty()
     fun create() {
         scope.launch {
             val ok = container.runAction {
-                container.invoices.create(
-                    accountId, clientId, number, today, from, to, invoiceIds,
-                    report.total, report.totalAmountCents, showAmounts, showNotes, extras, groupBy,
+                if (editing != null) container.invoices.update(
+                    editing.id, clientId, number, issuedOn, from, to, invoiceIds,
+                    report.total, timeCents, showAmounts, showNotes, extras, groupBy, note,
+                ) else container.invoices.create(
+                    accountId, clientId, number, issuedOn, from, to, invoiceIds,
+                    report.total, timeCents, showAmounts, showNotes, extras, groupBy, note,
                 )
             }
             if (ok) {
-                container.showMessage("$kind ${number.trim()} created")
+                container.showMessage("$kind ${number.trim()} ${if (editing != null) "saved" else "created"}")
                 onBack()
             }
         }
@@ -194,18 +217,18 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to invoices") }
-                Text("New invoice", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Text(if (editing != null) "Edit ${kind.lowercase()} ${editing.number}" else "New invoice", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                 IconButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, contentDescription = "Invoice settings") }
             }
         }
         // An invoice is for one company; shown only when there is more than one.
-        item { com.timewatch.app.ui.components.CompanyFilterChip(allowAll = false) }
+        if (editing == null) item { com.timewatch.app.ui.components.CompanyFilterChip(allowAll = false) }
         onlyIds?.let { ids ->
             item {
                 FilterChip(
                     selected = true,
                     onClick = { onlyIds = null },
-                    label = { Text("Only the ${ids.size} ${if (ids.size == 1) "entry" else "entries"} picked on the calendar") },
+                    label = { Text("Only the ${ids.size} ${if (ids.size == 1) "entry" else "entries"} ${if (editing != null) "on this invoice" else "picked on the calendar"}") },
                     trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "Use every matching entry", Modifier.size(18.dp)) },
                 )
             }
@@ -275,8 +298,8 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
                 )
             }
         }
-        item { SummaryCard(report, from, to, settings.currency, extras) }
-        item { InvoiceItemsCard(extras, report.totalAmountCents ?: 0, catalog, catalogVm, settings.currency) { draftExtras = it } }
+        item { SummaryCard(report, timeCents, from, to, settings.currency, extras) }
+        item { InvoiceItemsCard(extras, timeCents ?: 0, catalog, catalogVm, settings.currency) { draftExtras = it } }
         item {
             Column {
                 OptionRow(if (showAmounts) "Invoice, with dollar amounts" else "Report, no dollar amounts", showAmounts) { showAmounts = it }
@@ -327,6 +350,14 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
             }
         }
         item {
+            OutlinedTextField(
+                note, { note = it },
+                label = { Text("Note (kept with the ${kind.lowercase()}, not printed)") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        item { com.timewatch.app.ui.components.DateBox("$kind date", issuedOn, { issuedOn = it }, Modifier.fillMaxWidth()) }
+        item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     number, { number = it },
@@ -335,12 +366,12 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
                     modifier = Modifier.weight(1f),
                 )
                 Button(
-                    onClick = { if (settings.confirmInvoice) confirmCreate = true else create() },
+                    onClick = { if (settings.confirmInvoice && editing == null) confirmCreate = true else create() },
                     enabled = (invoiceIds.isNotEmpty() || extras.items.isNotEmpty()) && number.isNotBlank(),
                     shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(containerColor = BillingStatus.Invoiced.color(), contentColor = Color.Black),
                     modifier = Modifier.height(56.dp),
-                ) { Text("Create ${kind.lowercase()}") }
+                ) { Text(if (editing != null) "Save" else "Create ${kind.lowercase()}") }
             }
         }
         item { Text("Preview", style = MaterialTheme.typography.titleMedium) }
@@ -390,7 +421,7 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
                         "will be saved on this ${kind.lowercase()} and marked invoiced. Paid entries stay paid. You can share the PDF from the invoice list.",
                     )
                     if (!extras.isEmpty) Text(
-                        "Plus ${extras.describe(settings.currency)}. Total ${formatMoney((report.totalAmountCents ?: 0) + extras.itemsCents + extras.taxCents, settings.currency)}.",
+                        "Plus ${extras.describe(settings.currency)}. Total ${formatMoney(extras.totalCents, settings.currency)}.",
                     )
                     Row(
                         Modifier.fillMaxWidth().toggleable(dontAskAgain, role = Role.Checkbox, onValueChange = { dontAskAgain = it }),
@@ -414,7 +445,7 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
 }
 
 @Composable
-private fun SummaryCard(report: TimeReport, from: LocalDate, to: LocalDate, currency: String, extras: com.timewatch.shared.model.InvoiceExtras) {
+private fun SummaryCard(report: TimeReport, timeCents: Long?, from: LocalDate, to: LocalDate, currency: String, extras: com.timewatch.shared.model.InvoiceExtras) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("${Fmt.date(from)} – ${Fmt.date(to)}", style = MaterialTheme.typography.titleMedium)
@@ -424,10 +455,10 @@ private fun SummaryCard(report: TimeReport, from: LocalDate, to: LocalDate, curr
                 fontWeight = FontWeight.SemiBold,
             )
             // The invoice total: time plus line items and tax, with the parts underneath when there are items.
-            if (report.totalAmountCents != null || !extras.isEmpty) {
-                val time = report.totalAmountCents ?: 0
+            if (timeCents != null || !extras.isEmpty) {
+                val time = timeCents ?: 0
                 Text(
-                    formatMoney(time + extras.itemsCents + extras.taxCents, currency),
+                    formatMoney(extras.copy(timeCents = time).totalCents, currency),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -437,6 +468,7 @@ private fun SummaryCard(report: TimeReport, from: LocalDate, to: LocalDate, curr
                             append("Time ${formatMoney(time, currency)}")
                             if (extras.items.isNotEmpty()) append(" · Items ${formatMoney(extras.itemsCents, currency)}")
                             if (extras.taxCents != 0L) append(" · Tax ${formatMoney(extras.taxCents, currency)}")
+                            if (extras.adjustCents != 0L) append(" · ${extras.copy(timeCents = time).adjustLabel()} ${formatMoney(extras.adjustCents, currency)}")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

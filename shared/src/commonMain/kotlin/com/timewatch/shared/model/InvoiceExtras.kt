@@ -86,11 +86,28 @@ data class InvoiceExtras(
     val taxOnTime: Boolean = false,
     /** The time worked on the invoice, taxed when [taxOnTime]. */
     val timeCents: Long = 0,
+    /** Added to the total to round it (negative takes off). */
+    val adjustCents: Long = 0,
 ) {
     val itemsCents: Long get() = items.sumOf { it.amountCents }
     val taxableCents: Long get() = items.filter { it.taxable }.sumOf { it.amountCents } + if (taxOnTime) timeCents else 0
     val taxCents: Long get() = taxPercentThousandths?.let { taxAmount(taxableCents, it) } ?: 0
-    val isEmpty: Boolean get() = items.isEmpty() && taxCents == 0L
+    val isEmpty: Boolean get() = items.isEmpty() && taxCents == 0L && adjustCents == 0L
+
+    /** Time, items, tax and the adjustment. */
+    val totalCents: Long get() = timeCents + itemsCents + taxCents + adjustCents
+
+    /** Time, items and tax: what the discount is taken off. */
+    val beforeAdjustCents: Long get() = timeCents + itemsCents + taxCents
+
+    /** The adjustment as a discount, in thousandths of a percent (negative when it adds). Null when there is nothing to take it off. */
+    val discountThousandths: Long? get() = beforeAdjustCents.takeIf { it > 0 }?.let { roundDiv(-adjustCents * 100_000, it) }
+
+    /** "Discount 10%" (to the hundredth of a percent) for a discount, "Adjustment" when it adds. */
+    fun adjustLabel(): String {
+        val pct = discountThousandths
+        return if (adjustCents < 0 && pct != null) "Discount ${formatPercent(roundDiv(pct, 10) * 10)}" else if (adjustCents < 0) "Discount" else "Adjustment"
+    }
 
     /** "Sales tax 6.25%" for the invoice's tax line. */
     fun taxLabel(): String = listOf(taxName.ifBlank { "Tax" }, taxPercentThousandths?.let(::formatPercent).orEmpty())
@@ -99,6 +116,7 @@ data class InvoiceExtras(
     fun describe(currency: String): String = buildString {
         append("${items.size} item${if (items.size == 1) "" else "s"} ${formatMoney(itemsCents, currency)}")
         if (taxCents > 0) append(" · tax ${formatMoney(taxCents, currency)}")
+        if (adjustCents != 0L) append(" · ${adjustLabel().lowercase()} ${formatMoney(adjustCents, currency)}")
     }
 }
 

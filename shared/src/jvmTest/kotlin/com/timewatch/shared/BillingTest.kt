@@ -84,16 +84,80 @@ class BillingTest {
     }
 
     @Test
-    fun paidInvoiceKeepsCheckNumber() = runTest {
-        val e = entries.addEntry(account, now - 2.hours, now, "")
-        val inv = invoices.create(account, null, "INV-1", LocalDate(2026, 12, 14), null, null, listOf(e), 2.hours, null, true, true)
-        invoices.setPaid(inv, true, "1042", "cash too", LocalDate(2026, 12, 20))
-        val paid = invoices.observe(account).first().single()
-        assertEquals("1042", paid.checkNumber)
-        assertEquals("cash too", paid.paidNote)
-        assertEquals(LocalDate(2026, 12, 20), paid.paidOn)
-        invoices.setPaid(inv, false)
-        assertEquals("", invoices.observe(account).first().single().checkNumber)
+    fun paymentsAddUpBeforeTheInvoiceIsPaid() = runTest {
+        val rate = catalog.addRate(account, "Std", 2000)
+        val e = entries.addEntry(account, now - 2.hours, now, "", WorkSelection(rateId = rate))
+        val inv = invoices.create(account, null, "INV-1", LocalDate(2026, 12, 14), null, null, listOf(e), 2.hours, 4000, true, true, note = " net 30 ")
+        assertEquals("net 30", invoices.get(inv)!!.note)
+
+        invoices.addPayment(inv, 1500, LocalDate(2026, 12, 20), "1042", "first half")
+        var i = invoices.observe(account).first().single()
+        assertEquals(false, i.paid)
+        assertEquals(true, i.partlyPaid)
+        assertEquals(2500, i.dueCents)
+        assertEquals(BillingStatus.Invoiced, all().single().billingStatus)
+
+        invoices.addPayment(inv, 2500, LocalDate(2026, 12, 22), note = "rest")
+        i = invoices.observe(account).first().single()
+        assertEquals(true, i.paid)
+        assertEquals(0, i.dueCents)
+        assertEquals(BillingStatus.Paid, all().single().billingStatus)
+        val payments = invoices.observePayments(inv).first()
+        assertEquals(listOf("first half", "rest"), payments.map { it.note })
+        assertEquals("1042", payments.first().checkNumber)
+        assertEquals("net 30", invoices.get(inv)!!.note) // the invoice note is its own
+
+        // Taking a payment away drops it back below the total.
+        invoices.deletePayment(payments.last().id)
+        assertEquals(false, invoices.get(inv)!!.paid)
+        assertEquals(BillingStatus.Invoiced, all().single().billingStatus)
+        invoices.updatePayment(payments.first().id, 4000, LocalDate(2026, 12, 20), "1042", "all of it")
+        assertEquals(true, invoices.get(inv)!!.paid)
+
+        invoices.clearPayments(inv)
+        assertEquals(false, invoices.get(inv)!!.paid)
+        invoices.payInFull(inv, LocalDate(2026, 12, 23))
+        assertEquals(4000, invoices.observePayments(inv).first().single().amountCents)
+        assertEquals(true, invoices.get(inv)!!.paid)
+    }
+
+    
+    fun editingAnInvoiceChangesItsTotalAndEntries() = runTest {
+        val rate = catalog.addRate(account, "Std", 2000)
+        val e1 = entries.addEntry(account, now - 10.hours, now - 9.hours, "", WorkSelection(rateId = rate))
+        val e2 = entries.addEntry(account, now - 8.hours, now - 7.hours, "", WorkSelection(rateId = rate))
+        val inv = invoices.create(account, null, "INV-1", LocalDate(2026, 12, 14), null, null, listOf(e1), 1.hours, 2035, true, true,
+            InvoiceExtras(adjustCents = -35))
+        assertEquals(2000, invoices.get(inv)!!.totalCents) // rounded down
+        assertEquals(-35, invoices.extras(invoices.get(inv)!!, "").adjustCents)
+        assertEquals("Discount 1.72%", invoices.extras(invoices.get(inv)!!, "").adjustLabel())
+        assertEquals("Discount 10%", InvoiceExtras(timeCents = 5000, adjustCents = -500).adjustLabel())
+        assertEquals("Adjustment", InvoiceExtras(timeCents = 5000, adjustCents = 3).adjustLabel())
+        invoices.addPayment(inv, 2000, LocalDate(2026, 12, 15))
+        assertEquals(true, invoices.get(inv)!!.paid)
+
+        // Adding e2 raises the total, so the invoice is no longer paid in full.
+        invoices.update(inv, null, "INV-1b", LocalDate(2026, 12, 16), null, null, listOf(e1, e2), 2.hours, 4000, true, true,
+            InvoiceExtras(items = listOf(InvoiceItem("Part", 1000, 500))), com.timewatch.shared.report.ReportGrouping.None, "edited")
+        var i = invoices.get(inv)!!
+        assertEquals("INV-1b", i.number)
+        assertEquals(4500, i.totalCents)
+        assertEquals(false, i.paid)
+        assertEquals(2500, i.dueCents)
+        assertEquals("edited", i.note)
+        assertEquals(listOf("Part"), invoices.extras(i, "").items.map { it.description })
+        assertEquals(setOf(e1, e2), invoices.entryIds(inv).toSet())
+        assertEquals(BillingStatus.Invoiced, all().first { it.id == e2 }.billingStatus)
+
+        // Taking e2 off puts it back to not invoiced.
+        invoices.update(inv, null, "INV-1b", LocalDate(2026, 12, 16), null, null, listOf(e1), 1.hours, 2000, true, true,
+            InvoiceExtras(), com.timewatch.shared.report.ReportGrouping.None, "edited")
+        i = invoices.get(inv)!!
+        assertEquals(true, i.paid)
+        assertEquals(BillingStatus.Unbilled, all().first { it.id == e2 }.billingStatus)
+        assertEquals(null, all().first { it.id == e2 }.invoiceId)
+        assertEquals(BillingStatus.Paid, all().first { it.id == e1 }.billingStatus)
+        assertEquals(emptyList(), invoices.extras(i, "").items)
     }
 
     @Test
@@ -194,14 +258,11 @@ class BillingTest {
         assertEquals(BillingStatus.Invoiced, all().single().billingStatus)
         assertEquals(inv, all().single().invoiceId)
 
-        invoices.setPaid(inv, true)
+        invoices.payInFull(inv, LocalDate(2026, 12, 15))
         assertEquals(BillingStatus.Paid, all().single().billingStatus)
         assertEquals(2000, all().single().lockedAmountCents)
         assertEquals(1, invoices.observeEntries(inv).first().size)
 
-        invoices.updatePayment(inv, "1234", "", LocalDate(2026, 12, 20))
-        assertEquals("1234", invoices.get(inv)!!.checkNumber)
-        assertEquals(LocalDate(2026, 12, 20), invoices.get(inv)!!.paidOn)
         assertEquals(BillingStatus.Paid, all().single().billingStatus)
 
         invoices.delete(inv)
@@ -239,10 +300,11 @@ class BillingTest {
         assertEquals(com.timewatch.shared.report.ReportGrouping.Week, invoices.get(inv)!!.groupBy)
         // The note can be set before paying and survives paying and un-paying.
         invoices.setNote(inv, " call first ")
-        assertEquals("call first", invoices.get(inv)!!.paidNote)
-        invoices.setPaid(inv, true, "123", "call first", LocalDate(2026, 12, 15))
-        invoices.setPaid(inv, false)
-        assertEquals("call first", invoices.get(inv)!!.paidNote)
+        assertEquals("call first", invoices.get(inv)!!.note)
+        invoices.addPayment(inv, 0, LocalDate(2026, 12, 15), "123", "check")
+        assertEquals(true, invoices.get(inv)!!.paid)
+        invoices.clearPayments(inv)
+        assertEquals("call first", invoices.get(inv)!!.note)
     }
 
     @Test

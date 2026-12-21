@@ -313,6 +313,31 @@ class CatalogTest {
     }
 
     @Test
+    fun paidInvoicesGetAPaymentWhenMigrated() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties().apply { put("foreign_keys", "true") })
+        val v2 = javaClass.getResource("/schema_v2.sql")!!.readText()
+        v2.split(";").map { it.trim() }.filter { it.isNotEmpty() }.forEach { driver.execute(null, it, 0) }
+        TimewatchDatabase.Schema.migrate(driver, 2, 10)
+        driver.execute(null, "INSERT INTO server_account VALUES ('a','This device',NULL,NULL,0,0,NULL)", 0)
+        driver.execute(null, "INSERT INTO invoice (id, account_id, number, issued_on, total_cents, status, check_number, paid_note, paid_on, created_at, updated_at) " +
+            "VALUES ('p','a','INV-1','2026-12-01',12345,'paid','88','call first','2026-12-09',0,5)", 0)
+        driver.execute(null, "INSERT INTO invoice (id, account_id, number, issued_on, total_cents, status, created_at, updated_at) " +
+            "VALUES ('u','a','INV-2','2026-12-02',500,'invoiced',0,0)", 0)
+
+        TimewatchDatabase.Schema.migrate(driver, 10, TimewatchDatabase.Schema.version)
+
+        val db = TimewatchDatabase(driver)
+        val payment = db.invoicePaymentQueries.selectForInvoice("p").executeAsOne()
+        assertEquals(12345, payment.amount_cents)
+        assertEquals("2026-12-09", payment.paid_on)
+        assertEquals("88", payment.check_number)
+        assertEquals(36, payment.id.length)
+        assertEquals("call first", db.invoiceQueries.selectById("p").executeAsOne().note)
+        assertEquals(0, db.invoicePaymentQueries.selectForInvoice("u").executeAsList().size)
+        assertSameColumnsAsFreshInstall(driver)
+    }
+
+    @Test
     fun migratesVersion1DatabaseWithoutLosingEntries() {
         val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY, Properties().apply { put("foreign_keys", "true") })
         val v1 = javaClass.getResource("/schema_v1.sql")!!.readText()
@@ -337,7 +362,7 @@ class CatalogTest {
     private fun assertSameColumnsAsFreshInstall(driver: JdbcSqliteDriver) {
         val fresh = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
         TimewatchDatabase.Schema.create(fresh)
-        for (table in listOf("server_account", "time_entry", "time_pause", "client", "project", "task", "rate", "invoice", "mileage_rate", "tax_rate", "invoice_item")) {
+        for (table in listOf("server_account", "time_entry", "time_pause", "client", "project", "task", "rate", "invoice", "mileage_rate", "tax_rate", "invoice_item", "invoice_payment")) {
             assertEquals(columns(fresh, table), columns(driver, table), "columns of $table")
         }
     }

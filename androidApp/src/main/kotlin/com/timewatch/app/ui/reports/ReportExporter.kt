@@ -468,13 +468,15 @@ private object TimesheetPdf {
         // ---- Line items (parts, materials…), tax and the invoice total, in columns sized to the amounts.
         val extras = options.extras
         val showTax = options.showAmounts && extras.taxCents > 0
-        if (extras.items.isNotEmpty() || showTax) {
+        val showAdjust = options.showAmounts && extras.adjustCents != 0L
+        if (extras.items.isNotEmpty() || showTax || showAdjust) {
             val right = tableRight
-            val timeCents = report.totalAmountCents ?: 0
-            val grand = timeCents + extras.itemsCents + extras.taxCents
+            // The invoice's own time amount (an imported invoice can have entries without rates).
+            val timeCents = extras.timeCents
+            val grand = extras.totalCents
             val money = options.showAmounts
             fun w(values: List<String>, head: String) = maxOf(bold.measureText(head), values.maxOfOrNull { bold.measureText(it) } ?: 0f) + PAD * 2
-            val amountW = if (money) w(extras.items.map { formatMoney(it.amountCents, currency) } + formatMoney(grand, currency) + formatMoney(timeCents, currency), "Amount") else 0f
+            val amountW = if (money) w(extras.items.map { formatMoney(it.amountCents, currency) } + formatMoney(grand, currency) + formatMoney(timeCents, currency) + formatMoney(extras.adjustCents, currency), "Amount") else 0f
             val qtyW = w(extras.items.map { com.timewatch.shared.model.formatThousandths(it.quantityThousandths) }, "Qty")
             val priceW = if (money) w(extras.items.map { formatMoney(it.markedUpUnitCents, currency) }, "Price") else 0f
             val amountX = right
@@ -516,6 +518,7 @@ private object TimesheetPdf {
                 total(if (mark && extras.taxOnTime) "Time *" else "Time", timeCents)
                 if (extras.items.isNotEmpty()) total("Items", extras.itemsCents)
                 if (showTax) total(extras.taxLabel(), extras.taxCents)
+                if (showAdjust) total(extras.adjustLabel(), extras.adjustCents)
                 total("Total", grand, bold)
                 if (mark) {
                     room(1); y += ROW_H

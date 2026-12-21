@@ -31,6 +31,9 @@ class EntriesViewModel(private val container: AppContainer) : ViewModel() {
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observe(range: TimeRange): Flow<List<TimeEntry>> = container.scopeIds.flatMapLatest { ids -> observeAccounts(ids, range) }
 
+    /** Entries of one company ([accountId]): an invoice being edited. */
+    fun observeAccount(accountId: String, range: TimeRange): Flow<List<TimeEntry>> = observeAccounts(listOf(accountId), range)
+
     /** Entries of the working company only (one company's invoice). */
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeWorking(range: TimeRange): Flow<List<TimeEntry>> = container.workingAccountId.flatMapLatest { observeAccounts(listOf(it), range) }

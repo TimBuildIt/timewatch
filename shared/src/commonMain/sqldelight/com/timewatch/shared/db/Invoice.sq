@@ -33,7 +33,10 @@ CREATE TABLE invoice (
     -- Added in schema v8: 1 when the tax also applies to the time worked.
     tax_on_time INTEGER NOT NULL DEFAULT 0,
     -- Added in schema v9: how the PDF splits the entries into sections (a ReportGrouping name).
-    group_by TEXT NOT NULL DEFAULT 'None'
+    group_by TEXT NOT NULL DEFAULT 'None',
+    -- Added in schema v11: added to the total to round it; total_cents includes it.
+    -- Payments are in invoice_payment; status is 'paid' once they add up to the total.
+    adjust_cents INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX invoice_account ON invoice(account_id, issued_on);
@@ -76,4 +79,15 @@ setGroupBy:
 UPDATE invoice SET group_by = :groupBy, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
 
 setNote:
-UPDATE invoice SET paid_note = :note, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
+UPDATE invoice SET note = :note, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
+
+setStatus:
+UPDATE invoice SET status = :status, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
+
+-- Editing an invoice: everything but its entries, payments and line items (those have their own rows).
+updateInvoice:
+UPDATE invoice SET client_id = :clientId, number = :number, issued_on = :issuedOn, period_from = :periodFrom, period_to = :periodTo,
+    worked_minutes = :workedMinutes, total_cents = :totalCents, show_amounts = :showAmounts, show_notes = :showNotes, note = :note,
+    items_cents = :itemsCents, tax_rate_id = :taxRateId, tax_percent_thousandths = :taxPercent, tax_cents = :taxCents,
+    tax_on_time = :taxOnTime, group_by = :groupBy, adjust_cents = :adjustCents, updated_at = :updatedAt, pending_sync = 1
+WHERE id = :id;

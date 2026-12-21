@@ -1,3 +1,11 @@
+## 1.1.0
+- Invoices can be edited: tap Edit on an opened invoice to change its entries, line items, tax, note, date or number
+- Discount: a Discount % box and the Invoice total box update each other, so you can take a percentage off or type a round total. The PDF shows it as a discount line
+- Payments: record each payment with its amount, date, check number and note. All fills in what is still owed. An invoice is marked paid only once its payments add up to the total, and shows what is due until then
+- Each invoice has its own note, separate from payment notes, which can be set when it is made
+- An opened invoice folds its PDF preview and its entries under headings, PDF first
+- Invoices already marked paid keep their date and check number as one payment
+
 ## 1.0.2
 - Punching out while on a break ends the entry when the break started, so a break left running overnight no longer adds hours of break
 

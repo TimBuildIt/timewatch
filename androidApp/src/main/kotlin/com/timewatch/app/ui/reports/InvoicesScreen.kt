@@ -80,6 +80,7 @@ import com.timewatch.app.ui.runAction
 import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.Catalog
 import com.timewatch.shared.model.Invoice
+import com.timewatch.shared.model.InvoicePayment
 import com.timewatch.shared.model.TimeEntry
 import com.timewatch.shared.money.formatMoney
 import com.timewatch.shared.report.ExportOptions
@@ -98,6 +99,12 @@ fun InvoicesScreen() {
     var preset by remember { mutableStateOf<com.timewatch.app.InvoiceRequest?>(null) }
     LaunchedEffect(request) {
         request?.let { preset = it; building = true; requestContainer.invoiceRequests.value = null }
+    }
+    // An invoice being edited, in the same screen as a new one.
+    var editingInvoice by remember { mutableStateOf<InvoiceEdit?>(null) }
+    editingInvoice?.let { edit ->
+        key(edit) { InvoiceBuilder(edit = edit, onBack = { editingInvoice = null }) }
+        return
     }
     if (building) {
         key(preset) { InvoiceBuilder(preset = preset, onBack = { building = false; preset = null }) }
@@ -168,7 +175,7 @@ fun InvoicesScreen() {
                     (taskFilter.isEmpty() || tasksOf[inv.id].orEmpty().any { it in taskFilter }) &&
                     (statusFilter.isEmpty() || (if (inv.paid) "Paid" else "Unpaid") in statusFilter) &&
                     (typeFilter.isEmpty() || (if (inv.showAmounts) "Invoice" else "Report") in typeFilter) &&
-                    tools.matches(inv.number, catalog.client(inv.clientId)?.name, inv.note, inv.checkNumber, inv.paidNote)
+                    tools.matches(inv.number, catalog.client(inv.clientId)?.name, inv.note, inv.checkNumber)
             },
             descending,
         ) { catalog.client(it)?.name.orEmpty() }
@@ -185,7 +192,7 @@ fun InvoicesScreen() {
                 InvoiceSort.Date -> Fmt.date(inv.issuedOn)
                 InvoiceSort.Number -> inv.number
                 InvoiceSort.Client -> catalog.client(inv.clientId)?.name ?: "No client"
-                InvoiceSort.Amount -> formatMoney((inv.totalCents ?: 0) + inv.itemsCents + inv.taxCents, settings.currency)
+                InvoiceSort.Amount -> formatMoney(inv.totalCents ?: 0, settings.currency)
                 InvoiceSort.Paid -> if (inv.paid) "Paid" else "Not paid"
             }
         }
@@ -193,6 +200,7 @@ fun InvoicesScreen() {
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val picked = invoices.orEmpty().filter { sel.has(it.id) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmUnpay by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize()) {
@@ -200,9 +208,13 @@ fun InvoicesScreen() {
         com.timewatch.app.ui.components.ListSelectionBar(sel.count, "selected", onClose = { sel.clear() }, onSelectAll = { sel.addAll(order) }) {
             val allPaid = picked.isNotEmpty() && picked.all { it.paid }
             androidx.compose.material3.TextButton(onClick = {
-                val ids = picked.map { it.id }
-                scope.launch { container.runAction { ids.forEach { container.invoices.setPaid(it, !allPaid) } } }
-                sel.clear()
+                if (allPaid) confirmUnpay = true else {
+                    // Each one gets a payment for what it still owes, dated today.
+                    val ids = picked.map { it.id }
+                    val today = kotlinx.datetime.Clock.System.now().toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()).date
+                    scope.launch { container.runAction { ids.forEach { container.invoices.payInFull(it, today) } } }
+                    sel.clear()
+                }
             }) { Text(if (allPaid) "Mark unpaid" else "Mark paid") }
             androidx.compose.material3.IconButton(onClick = { confirmDelete = true }) {
                 androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Delete, contentDescription = "Delete selected")
@@ -276,7 +288,7 @@ fun InvoicesScreen() {
                 ) { right ->
                     if (sel.active) sel.tap(invoice.id, right, order) else open = if (open == invoice.id) null else invoice.id
                 }
-                if (open == invoice.id && !sel.active) InvoiceDetails(invoice, catalog, settings.currency, vm, catalogVm)
+                if (open == invoice.id && !sel.active) InvoiceDetails(invoice, catalog, settings.currency, vm, catalogVm) { editingInvoice = it }
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             }
         }
@@ -290,6 +302,20 @@ fun InvoicesScreen() {
             initialFrom = from ?: today, initialTo = to ?: today,
             onPick = { a, b -> fromDay = a.toString(); toDay = b.toString(); pickRange = false },
             onDismiss = { pickRange = false },
+        )
+    }
+    if (confirmUnpay) {
+        com.timewatch.app.ui.components.ConfirmDeleteDialog(
+            title = "Mark ${sel.count} selected unpaid?",
+            text = "Their payments are removed, and their entries go back to invoiced.",
+            deleteLabel = "Mark unpaid",
+            onConfirm = {
+                confirmUnpay = false
+                val ids = sel.ids
+                scope.launch { container.runAction { ids.forEach { container.invoices.clearPayments(it) } } }
+                sel.clear()
+            },
+            onDismiss = { confirmUnpay = false },
         )
     }
     if (confirmDelete) {
@@ -344,7 +370,7 @@ private fun InvoiceRow(
                 Text(invoice.totalCents?.let { formatMoney(it, currency) } ?: "", style = MaterialTheme.typography.titleMedium)
             }
             Text(
-                (if (invoice.showAmounts) "" else "Report · ") + "${Fmt.date(invoice.issuedOn)} · ${invoice.worked.formatHoursMinutes()} · ${if (invoice.paid) "Paid" else "Not paid"}",
+                (if (invoice.showAmounts) "" else "Report · ") + "${Fmt.date(invoice.issuedOn)} · ${invoice.worked.formatHoursMinutes()} · ${when { invoice.paid -> "Paid"; invoice.partlyPaid -> "${formatMoney(invoice.dueCents, currency)} due"; else -> "Not paid" }}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -353,21 +379,33 @@ private fun InvoiceRow(
     }
 }
 
-/** Under an opened invoice: its entries, and paid / PDF / delete actions. */
+/**
+ * Under an opened invoice: pay / edit / PDF / print / delete, its note, its payments, its line items,
+ * then the PDF preview and its entries, each folded until opened.
+ */
 @Composable
-private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String, vm: EntriesViewModel, catalogVm: CatalogViewModel) {
+private fun InvoiceDetails(
+    invoice: Invoice,
+    catalog: Catalog,
+    currency: String,
+    vm: EntriesViewModel,
+    catalogVm: CatalogViewModel,
+    onEdit: (InvoiceEdit) -> Unit,
+) {
     val context = LocalContext.current
     val container = (context.applicationContext as TimewatchApp).container
     val scope = rememberCoroutineScope()
     val entries by remember(invoice.id) { container.invoices.observeEntries(invoice.id) }.collectAsStateWithLifecycle(emptyList())
+    val payments by remember(invoice.id) { container.invoices.observePayments(invoice.id) }.collectAsStateWithLifecycle(emptyList())
     val now by rememberNow()
     val periods = vm.periods
     val sheet = remember(entries, now, catalog) { vm.timesheet(entries, now, catalog) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
-    var showPreview by remember { mutableStateOf(false) }
-    var askPaid by remember { mutableStateOf(false) }
-    var editPayment by remember { mutableStateOf(false) }
+    var showPreview by rememberSaveable(invoice.id) { mutableStateOf(false) }
+    var showEntries by rememberSaveable(invoice.id) { mutableStateOf(false) }
+    // A new payment (null payment) or one being changed.
+    var paying by remember { mutableStateOf<PaymentTarget?>(null) }
     var editNote by remember { mutableStateOf(false) }
     val report = remember(entries, invoice, catalog, sheet) { invoiceReport(invoice, entries, catalog, sheet) }
     var extras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
@@ -376,25 +414,32 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
     val options = settings.exportOptions(context, invoice.showAmounts, invoice.showNotes, extras, catalog.client(invoice.clientId)?.contact ?: com.timewatch.shared.model.ContactInfo(), invoice.issuedOn, invoice.groupBy)
 
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val target = if (invoice.paid) BillingStatus.Invoiced else BillingStatus.Paid
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(
+                onClick = { paying = PaymentTarget(null) },
+                shape = MaterialTheme.shapes.small,
+                colors = ButtonDefaults.buttonColors(containerColor = BillingStatus.Paid.color(), contentColor = Color.Black),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier.weight(1f),
+            ) { Text("Add payment", maxLines = 1) }
+            OutlinedButton(
                 onClick = {
-                    if (invoice.paid) scope.launch { container.runAction { container.invoices.setPaid(invoice.id, false) } }
-                    else askPaid = true
+                    scope.launch {
+                        container.runAction {
+                            val ids = container.invoices.entryIds(invoice.id)
+                            onEdit(InvoiceEdit(invoice, extras, ids))
+                        }
+                    }
                 },
                 shape = MaterialTheme.shapes.small,
-                colors = ButtonDefaults.buttonColors(containerColor = target.color(), contentColor = Color.Black),
-                modifier = Modifier.weight(1f),
-            ) { Text(if (invoice.paid) "Mark not paid" else "Mark paid") }
-            OutlinedButton(
-                onClick = { report?.let { ReportExporter.sharePdf(context, it, currency, options, container::showMessage) } },
-                enabled = report != null,
-                shape = MaterialTheme.shapes.small,
+                contentPadding = PaddingValues(horizontal = 12.dp),
             ) {
-                Icon(Icons.Filled.PictureAsPdf, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("PDF")
+                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Edit")
+            }
+            IconButton(onClick = { report?.let { ReportExporter.sharePdf(context, it, currency, options, container::showMessage) } }, enabled = report != null) {
+                Icon(Icons.Filled.PictureAsPdf, contentDescription = "Share PDF")
             }
             IconButton(onClick = { report?.let { ReportExporter.print(context, it, currency, options, container::showMessage) } }, enabled = report != null) {
                 Icon(Icons.Filled.Print, contentDescription = "Print invoice")
@@ -403,43 +448,50 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
                 Icon(Icons.Filled.Delete, contentDescription = "Delete invoice", tint = MaterialTheme.colorScheme.error)
             }
         }
-        if (invoice.paid) {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    listOfNotNull(
-                        invoice.paidOn?.let { "Paid ${Fmt.date(it)}" } ?: "Paid",
-                        invoice.checkNumber.takeIf { it.isNotBlank() }?.let { "Check #$it" },
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = BillingStatus.Paid.color(),
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = { editPayment = true }) {
-                    Icon(Icons.Filled.Edit, contentDescription = "Edit payment")
-                }
-            }
-        }
-        // The note is there paid or not.
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The invoice's own note, there paid or not.
+        Row(Modifier.fillMaxWidth().clickable { editNote = true }.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                invoice.paidNote.ifBlank { "No note" },
+                invoice.note.ifBlank { "No note" },
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (invoice.paidNote.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                color = if (invoice.note.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             IconButton(onClick = { editNote = true }) {
                 Icon(Icons.Filled.Edit, contentDescription = "Edit note")
             }
         }
-        if (entries.isEmpty() && extras.items.isEmpty()) {
-            Text("No entries are linked to this invoice.", modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        // ---- Payments
+        val total = invoice.totalCents ?: 0
+        Text(
+            when {
+                payments.isEmpty() -> "No payments yet"
+                invoice.paid -> "Paid in full · ${formatMoney(invoice.paidCents, currency)}" +
+                    if (invoice.dueCents < 0) " (${formatMoney(-invoice.dueCents, currency)} over)" else ""
+                else -> "Paid ${formatMoney(invoice.paidCents, currency)} of ${formatMoney(total, currency)} · ${formatMoney(invoice.dueCents, currency)} due"
+            },
+            style = MaterialTheme.typography.titleSmall,
+            color = if (invoice.paid) BillingStatus.Paid.color() else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+        payments.forEach { p ->
+            Row(
+                Modifier.fillMaxWidth().clickable { paying = PaymentTarget(p) }.padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        listOfNotNull(Fmt.date(p.paidOn), p.checkNumber.takeIf { it.isNotBlank() }?.let { "Check #$it" }).joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (p.note.isNotBlank()) Text(p.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(formatMoney(p.amountCents, currency), fontWeight = FontWeight.SemiBold)
+            }
         }
-        entries.forEach { entry ->
-            EntryRow(
-                EntryItem.of(entry, sheet), periods.timeZone, catalog, currency, showDate = true,
-                onClick = { editing = EditTarget.Existing(entry) },
-            )
-        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(top = 4.dp))
+
+        // ---- Line items, tax and discount
         extras.items.forEach { item ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                 Text(
@@ -447,38 +499,66 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
                         if (item.taxable) " · taxable" else "",
                     modifier = Modifier.weight(1f),
                 )
-                Text(formatMoney(item.amountCents, currency), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                Text(formatMoney(item.amountCents, currency), fontWeight = FontWeight.SemiBold)
             }
         }
         if (invoice.taxCents > 0) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                 Text(extras.taxLabel(), modifier = Modifier.weight(1f))
-                Text(formatMoney(invoice.taxCents, currency), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                Text(formatMoney(invoice.taxCents, currency), fontWeight = FontWeight.SemiBold)
             }
         }
-        if (report != null) {
-            TextButton(onClick = { showPreview = !showPreview }, modifier = Modifier.padding(horizontal = 4.dp)) {
-                Text(if (showPreview) "Hide preview" else "Show PDF preview")
+        if (invoice.adjustCents != 0L) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text(extras.adjustLabel(), modifier = Modifier.weight(1f))
+                Text(formatMoney(invoice.adjustCents, currency), fontWeight = FontWeight.SemiBold)
             }
+        }
+
+        // ---- PDF, then entries; both folded until opened.
+        if (report != null) {
+            FoldHeading("PDF preview", showPreview) { showPreview = !showPreview }
             if (showPreview) Box(Modifier.padding(12.dp)) { PdfPreview(report, currency, options) }
+        }
+        FoldHeading("Entries · ${entries.size}", showEntries) { showEntries = !showEntries }
+        if (showEntries) {
+            if (entries.isEmpty()) {
+                Text("No entries are linked to this invoice.", modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            entries.forEach { entry ->
+                EntryRow(
+                    EntryItem.of(entry, sheet), periods.timeZone, catalog, currency, showDate = true,
+                    onClick = { editing = EditTarget.Existing(entry) },
+                )
+            }
         }
     }
 
     editing?.let { EntryEditor(it, vm, catalogVm, catalog, currency, periods.timeZone, onClose = { editing = null }) }
-    if (askPaid) {
-        MarkPaidDialog(invoice, onDismiss = { askPaid = false }) { check, note, date ->
-            askPaid = false
-            scope.launch { container.runAction { container.invoices.setPaid(invoice.id, true, check, note, date) } }
-        }
-    }
-    if (editPayment) {
-        MarkPaidDialog(invoice, editing = true, onDismiss = { editPayment = false }) { check, note, date ->
-            editPayment = false
-            scope.launch { container.runAction { container.invoices.updatePayment(invoice.id, check, note, date) } }
-        }
+    paying?.let { target ->
+        PaymentDialog(
+            invoice, target.payment, currency,
+            onDismiss = { paying = null },
+            onSave = { amount, date, check, note ->
+                paying = null
+                scope.launch {
+                    container.runAction {
+                        val p = target.payment
+                        if (p == null) container.invoices.addPayment(invoice.id, amount, date, check, note)
+                        else container.invoices.updatePayment(p.id, amount, date, check, note)
+                    }
+                }
+            },
+            onDelete = target.payment?.let { p ->
+                {
+                    paying = null
+                    scope.launch { container.runAction { container.invoices.deletePayment(p.id) } }
+                }
+            },
+        )
     }
     if (editNote) {
-        var note by remember { mutableStateOf(invoice.paidNote) }
+        var note by remember { mutableStateOf(invoice.note) }
         AlertDialog(
             onDismissRequest = { editNote = false },
             title = { Text("Note for ${invoice.number}") },
@@ -495,13 +575,28 @@ private fun InvoiceDetails(invoice: Invoice, catalog: Catalog, currency: String,
     if (confirmDelete) {
         com.timewatch.app.ui.components.ConfirmDeleteDialog(
             title = "Delete invoice ${invoice.number}?",
-            text = "It is removed from the history. Its entries stay, and go back to not invoiced, even if they were paid.",
+            text = "It is removed from the history with its payments. Its entries stay, and go back to not invoiced, even if they were paid.",
             onConfirm = {
                 confirmDelete = false
                 scope.launch { container.runAction { container.invoices.delete(invoice.id) } }
             },
             onDismiss = { confirmDelete = false },
         )
+    }
+}
+
+/** A payment dialog's subject: a new payment, or [payment] being changed. */
+private data class PaymentTarget(val payment: InvoicePayment?)
+
+/** A heading that folds what is under it: right arrow while folded, down while open. */
+@Composable
+private fun FoldHeading(title: String, open: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        ExpandArrow(open)
     }
 }
 
@@ -519,31 +614,81 @@ private fun invoiceReport(invoice: Invoice, entries: List<TimeEntry>, catalog: C
     return ReportBuilder.build(sheet, from, to, catalog, catalog.client(invoice.clientId)?.name).copy(invoiceNumber = invoice.number)
 }
 
-/** Asks how an invoice was paid before marking it paid, or ([editing]) changes that afterwards. All fields are optional. */
+/**
+ * Records a payment toward [invoice], or changes [payment]. All fills in what is left to pay
+ * (the whole total when nothing is paid yet). Save is greyed out until the amount is a valid number.
+ */
 @Composable
-private fun MarkPaidDialog(invoice: Invoice, editing: Boolean = false, onDismiss: () -> Unit, onConfirm: (check: String, note: String, date: kotlinx.datetime.LocalDate) -> Unit) {
+private fun PaymentDialog(
+    invoice: Invoice,
+    payment: InvoicePayment?,
+    currency: String,
+    onDismiss: () -> Unit,
+    onSave: (amountCents: Long, paidOn: kotlinx.datetime.LocalDate, check: String, note: String) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
     val today = kotlinx.datetime.Clock.System.now().toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()).date
-    var check by remember { mutableStateOf(if (editing) invoice.checkNumber else "") }
-    var note by remember { mutableStateOf(invoice.paidNote) }
-    var date by remember { mutableStateOf(if (editing) invoice.paidOn ?: today else today) }
+    var amount by remember { mutableStateOf(payment?.let { centsText(it.amountCents) }.orEmpty()) }
+    var date by remember { mutableStateOf(payment?.paidOn ?: today) }
+    var check by remember { mutableStateOf(payment?.checkNumber.orEmpty()) }
+    var note by remember { mutableStateOf(payment?.note.orEmpty()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    // What is left to pay, counting this payment as not made yet.
+    val left = maxOf(0L, invoice.dueCents + (payment?.amountCents ?: 0))
+    val cents = com.timewatch.shared.money.parseMoneyToCents(amount)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (editing) "Payment for ${invoice.number}" else "Mark ${invoice.number} paid") },
+        title = { Text(if (payment == null) "Payment for ${invoice.number}" else "Change payment") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        amount, { amount = it },
+                        label = { Text("Amount paid") },
+                        prefix = { Text(currency) },
+                        singleLine = true,
+                        isError = amount.isNotBlank() && cents == null,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = { amount = centsText(left) },
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier.height(56.dp).padding(top = 6.dp),
+                    ) { Text("All") }
+                }
+                Text(
+                    "${formatMoney(left, currency)} left to pay of ${formatMoney(invoice.totalCents ?: 0, currency)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 DateBox("Paid on", date, { date = it }, Modifier.fillMaxWidth())
                 OutlinedTextField(check, { check = it }, label = { Text("Check number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(note, { note = it }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
-                if (!editing) Text(
-                    "Every entry on this invoice is marked paid and keeps its amount.",
+                OutlinedTextField(note, { note = it }, label = { Text("Payment note") }, modifier = Modifier.fillMaxWidth())
+                Text(
+                    "Once the payments add up to the total, the invoice and its entries are marked paid.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(check, note, date) }) { Text(if (editing) "Save" else "Mark paid") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { cents?.let { onSave(it, date, check, note) } }, enabled = cents != null) { Text("Save") } },
+        dismissButton = {
+            Row {
+                if (onDelete != null) TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
     )
+    if (confirmDelete && onDelete != null) {
+        com.timewatch.app.ui.components.ConfirmDeleteDialog(
+            title = "Delete this payment?",
+            text = "If the rest don't add up to the total, the invoice goes back to not paid.",
+            onConfirm = { confirmDelete = false; onDelete() },
+            onDismiss = { confirmDelete = false },
+        )
+    }
 }
 
 /** Order of the invoice list. */
@@ -558,7 +703,7 @@ private enum class InvoiceSort(val label: String, val descendingFirst: Boolean) 
             // Numbers compare by their digits, so INV-10 comes after INV-9.
             Number -> compareBy<Invoice> { Regex("\\d+").findAll(it.number).lastOrNull()?.value?.toLongOrNull() ?: Long.MAX_VALUE }.thenBy { it.number }
             Client -> compareBy { clientName(it.clientId).ifBlank { "\uFFFF" }.lowercase() }
-            Amount -> compareBy { (it.totalCents ?: 0) + it.itemsCents + it.taxCents }
+            Amount -> compareBy { it.totalCents ?: 0 }
             // Ascending: not paid first.
             Paid -> compareBy { it.paid }
         }

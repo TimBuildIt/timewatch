@@ -7,14 +7,17 @@ import com.timewatch.shared.model.BillingStatus
 import com.timewatch.shared.model.Invoice
 import com.timewatch.shared.model.InvoiceExtras
 import com.timewatch.shared.model.InvoiceItem
+import com.timewatch.shared.model.InvoicePayment
 import com.timewatch.shared.model.TimeEntry
 import com.timewatch.shared.model.nextInvoiceNumber
+import com.timewatch.shared.report.ReportGrouping
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
@@ -22,8 +25,9 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.uuid.Uuid
 
 /**
- * Invoice history. Making an invoice links its entries to it and marks them invoiced; marking the
- * invoice paid marks its entries paid (which locks their amounts).
+ * Invoice history. Making an invoice links its entries to it and marks them invoiced. Payments are
+ * recorded one by one; once they add up to the total the invoice and its entries are paid (which
+ * locks the entries' amounts), and if they drop below it again everything goes back to invoiced.
  */
 class InvoiceRepository(
     private val db: TimewatchDatabase,
@@ -33,7 +37,13 @@ class InvoiceRepository(
     private val newId: () -> String = { Uuid.random().toString() },
 ) {
     fun observe(accountId: String): Flow<List<Invoice>> =
-        db.invoiceQueries.selectAll(accountId).asFlow().mapToList(ioContext).map { rows -> rows.map { it.toModel() } }
+        combine(
+            db.invoiceQueries.selectAll(accountId).asFlow().mapToList(ioContext),
+            db.invoicePaymentQueries.selectForAccount(accountId).asFlow().mapToList(ioContext),
+        ) { rows, payments ->
+            val paid = payments.groupBy { it.invoice_id }.mapValues { (_, l) -> l.sumOf { it.amount_cents } }
+            rows.map { it.toModel(paid[it.id] ?: 0) }
+        }
 
     /** Entries on [invoiceId], oldest first, with their breaks. Updates live. */
     fun observeEntries(invoiceId: String): Flow<List<TimeEntry>> =
@@ -45,11 +55,20 @@ class InvoiceRepository(
             rows.map { it.toModel(byEntry[it.id].orEmpty()) }
         }
 
+    /** Payments toward [invoiceId], oldest first. Updates live. */
+    fun observePayments(invoiceId: String): Flow<List<InvoicePayment>> =
+        db.invoicePaymentQueries.selectForInvoice(invoiceId).asFlow().mapToList(ioContext).map { rows -> rows.map { it.toModel() } }
+
     suspend fun get(id: String): Invoice? = withContext(ioContext) {
-        db.invoiceQueries.selectById(id).executeAsOneOrNull()?.toModel()
+        db.invoiceQueries.selectById(id).executeAsOneOrNull()?.toModel(paidCents(id))
     }
 
-    /** The extra line items of [invoiceId], in order, with the tax it was made with. */
+    /** The ids of the entries on [invoiceId]. */
+    suspend fun entryIds(invoiceId: String): List<String> = withContext(ioContext) {
+        db.timeEntryQueries.selectForInvoice(invoiceId).executeAsList().map { it.id }
+    }
+
+    /** The extra line items of [invoiceId], in order, with the tax and adjustment it was made with. */
     suspend fun extras(invoice: Invoice, taxName: String): InvoiceExtras = withContext(ioContext) {
         InvoiceExtras(
             items = db.invoiceItemQueries.selectForInvoice(invoice.id).executeAsList().map {
@@ -59,7 +78,8 @@ class InvoiceRepository(
             taxName = taxName,
             taxPercentThousandths = invoice.taxPercentThousandths,
             taxOnTime = invoice.taxOnTime,
-            timeCents = (invoice.totalCents ?: 0) - invoice.itemsCents - invoice.taxCents,
+            timeCents = (invoice.totalCents ?: 0) - invoice.itemsCents - invoice.taxCents - invoice.adjustCents,
+            adjustCents = invoice.adjustCents,
         )
     }
 
@@ -69,7 +89,7 @@ class InvoiceRepository(
 
     /**
      * Saves an invoice for [entryIds] and marks those entries invoiced (paid entries stay paid).
-     * Entries already on another invoice move to this one.
+     * Entries already on another invoice move to this one. [timeCents] is what the time comes to.
      */
     suspend fun create(
         accountId: String,
@@ -80,77 +100,122 @@ class InvoiceRepository(
         periodTo: LocalDate?,
         entryIds: Collection<String>,
         worked: Duration,
-        totalCents: Long?,
+        timeCents: Long?,
         showAmounts: Boolean,
         showNotes: Boolean,
         extras: InvoiceExtras = InvoiceExtras(),
-        groupBy: com.timewatch.shared.report.ReportGrouping = com.timewatch.shared.report.ReportGrouping.None,
+        groupBy: ReportGrouping = ReportGrouping.None,
+        note: String = "",
     ): String = withContext(ioContext) {
-        // Tax on time is worked out from this invoice's own time.
-        val extras = extras.copy(timeCents = totalCents ?: 0)
-        extras.items.forEach { item ->
-            if (item.description.isBlank()) throw TimeTrackingException("Every line item needs a description.")
-            if (item.quantityThousandths <= 0) throw TimeTrackingException("\"${item.description}\" needs a quantity above 0.")
-        }
-        val clean = number.trim().ifEmpty { throw TimeTrackingException("Enter an invoice number.") }
-        if (entryIds.isEmpty() && extras.items.isEmpty()) throw TimeTrackingException("There is nothing to invoice.")
+        val clean = checked(number, entryIds, extras)
         val now = clock.now()
         db.transactionWithResult {
-            if (db.invoiceQueries.selectAll(accountId).executeAsList().any { it.number.equals(clean, ignoreCase = true) }) {
-                throw TimeTrackingException("Invoice $clean already exists.")
-            }
+            requireUniqueNumber(accountId, clean, exceptId = null)
             val id = newId()
             db.invoiceQueries.insert(
-                id, accountId, clientId, clean, issuedOn.toString(), periodFrom?.toString(), periodTo?.toString(),
-                worked.inWholeMinutes,
-                if (totalCents == null && extras.isEmpty) null else (totalCents ?: 0) + extras.itemsCents + extras.taxCents,
+                id, accountId, clientId, clean, issuedOn.toString(), null, null, 0, null,
                 "invoiced", showAmounts.toLong(), showNotes.toLong(), "", null, now.ms, now.ms,
             )
-            extras.items.forEachIndexed { i, item ->
-                db.invoiceItemQueries.insert(
-                    newId(), accountId, id, i.toLong(), item.description.trim(), item.quantityThousandths, item.unitCents,
-                    item.markupThousandths, item.taxable.toLong(), item.amountCents, now.ms, now.ms,
-                )
-            }
-            if (!extras.isEmpty || extras.taxPercentThousandths != null) {
-                db.invoiceQueries.setExtras(extras.itemsCents, extras.taxRateId, extras.taxPercentThousandths, extras.taxCents, extras.taxOnTime.toLong(), now.ms, id)
-            }
-            if (groupBy != com.timewatch.shared.report.ReportGrouping.None) db.invoiceQueries.setGroupBy(groupBy.name, now.ms, id)
-            entryIds.chunked(500).forEach { db.timeEntryQueries.updateInvoice(id, now.ms, it) }
-            val notPaid = entryIds.chunked(500).flatMap { db.timeEntryQueries.selectByIds(it).executeAsList() }
-                .filter { it.billing_status != BillingStatus.Paid.dbValue }.map { it.id }
-            entries.applyStatus(notPaid, BillingStatus.Invoiced, now)
+            write(id, clientId, clean, issuedOn, periodFrom, periodTo, worked, timeCents, showAmounts, showNotes, extras, groupBy, note, now)
+            insertItems(id, accountId, extras, now)
+            linkEntries(id, entryIds, invoicePaid = false, now)
             id
         }
     }
 
     /**
-     * Paid marks every entry on the invoice paid and records [checkNumber], [note] and [paidOn];
-     * unpaid puts the entries back to invoiced and clears those.
+     * Changes an invoice: its details, line items, tax, adjustment and which entries are on it.
+     * Entries taken off go back to not invoiced; entries added are marked invoiced, or paid when the
+     * invoice is paid. A new total can make it paid or unpaid.
      */
-    suspend fun setPaid(invoiceId: String, paid: Boolean, checkNumber: String = "", note: String = "", paidOn: LocalDate? = null) = withContext(ioContext) {
+    suspend fun update(
+        invoiceId: String,
+        clientId: String?,
+        number: String,
+        issuedOn: LocalDate,
+        periodFrom: LocalDate?,
+        periodTo: LocalDate?,
+        entryIds: Collection<String>,
+        worked: Duration,
+        timeCents: Long?,
+        showAmounts: Boolean,
+        showNotes: Boolean,
+        extras: InvoiceExtras,
+        groupBy: ReportGrouping,
+        note: String,
+    ) = withContext(ioContext) {
+        val clean = checked(number, entryIds, extras)
         val now = clock.now()
         db.transaction {
-            // The note belongs to the invoice, paid or not: un-paying keeps it.
-            val keptNote = db.invoiceQueries.selectById(invoiceId).executeAsOneOrNull()?.paid_note.orEmpty()
-            db.invoiceQueries.updatePaid(
-                if (paid) "paid" else "invoiced",
-                if (paid) checkNumber.trim() else "",
-                if (paid) note.trim() else keptNote,
-                if (paid) paidOn?.toString() else null,
-                now.ms, invoiceId,
-            )
-            val ids = db.timeEntryQueries.selectForInvoice(invoiceId).executeAsList().map { it.id }
-            entries.applyStatus(ids, if (paid) BillingStatus.Paid else BillingStatus.Invoiced, now)
+            val row = db.invoiceQueries.selectById(invoiceId).executeAsOneOrNull()?.takeIf { it.deleted_at == null }
+                ?: throw TimeTrackingException("That invoice no longer exists.")
+            requireUniqueNumber(row.account_id, clean, exceptId = invoiceId)
+            write(invoiceId, clientId, clean, issuedOn, periodFrom, periodTo, worked, timeCents, showAmounts, showNotes, extras, groupBy, note, now)
+            db.invoiceItemQueries.softDeleteForInvoice(now.ms, invoiceId)
+            insertItems(invoiceId, row.account_id, extras, now)
+            val keep = entryIds.toSet()
+            val removed = db.timeEntryQueries.selectForInvoice(invoiceId).executeAsList().map { it.id }.filter { it !in keep }
+            removed.chunked(500).forEach { db.timeEntryQueries.updateInvoice(null, now.ms, it) }
+            entries.applyStatus(removed, BillingStatus.Unbilled, now)
+            linkEntries(invoiceId, entryIds, invoicePaid = row.status == "paid", now)
+            refreshPaid(invoiceId, now)
         }
     }
 
-    /** Changes how a paid invoice was paid, without touching its entries. */
-    suspend fun updatePayment(invoiceId: String, checkNumber: String, note: String, paidOn: LocalDate?) = withContext(ioContext) {
-        db.invoiceQueries.updatePaid("paid", checkNumber.trim(), note.trim(), paidOn?.toString(), clock.now().ms, invoiceId)
+    /** Records a payment of [amountCents]. The invoice is paid once its payments reach its total. */
+    suspend fun addPayment(invoiceId: String, amountCents: Long, paidOn: LocalDate, checkNumber: String = "", note: String = "") = withContext(ioContext) {
+        if (amountCents < 0) throw TimeTrackingException("A payment can't be negative.")
+        val now = clock.now()
+        db.transaction {
+            val row = db.invoiceQueries.selectById(invoiceId).executeAsOneOrNull()?.takeIf { it.deleted_at == null }
+                ?: throw TimeTrackingException("That invoice no longer exists.")
+            db.invoicePaymentQueries.insert(newId(), row.account_id, invoiceId, paidOn.toString(), amountCents, checkNumber.trim(), note.trim(), now.ms, now.ms)
+            refreshPaid(invoiceId, now)
+        }
     }
 
-    /** The invoice's note, editable whether it is paid or not. */
+    suspend fun updatePayment(paymentId: String, amountCents: Long, paidOn: LocalDate, checkNumber: String, note: String) = withContext(ioContext) {
+        if (amountCents < 0) throw TimeTrackingException("A payment can't be negative.")
+        val now = clock.now()
+        db.transaction {
+            val row = db.invoicePaymentQueries.selectById(paymentId).executeAsOneOrNull()
+                ?: throw TimeTrackingException("That payment no longer exists.")
+            db.invoicePaymentQueries.update(paidOn.toString(), amountCents, checkNumber.trim(), note.trim(), now.ms, paymentId)
+            refreshPaid(row.invoice_id, now)
+        }
+    }
+
+    suspend fun deletePayment(paymentId: String) = withContext(ioContext) {
+        val now = clock.now()
+        db.transaction {
+            val row = db.invoicePaymentQueries.selectById(paymentId).executeAsOneOrNull() ?: return@transaction
+            db.invoicePaymentQueries.softDelete(now.ms, paymentId)
+            refreshPaid(row.invoice_id, now)
+        }
+    }
+
+    /** Pays what is still owed on [invoiceId] in one payment dated [paidOn]. Nothing happens if it is already paid. */
+    suspend fun payInFull(invoiceId: String, paidOn: LocalDate) = withContext(ioContext) {
+        val now = clock.now()
+        db.transaction {
+            val row = db.invoiceQueries.selectById(invoiceId).executeAsOneOrNull()?.takeIf { it.deleted_at == null } ?: return@transaction
+            if (row.status == "paid") return@transaction
+            val due = (row.total_cents ?: 0) - paidCents(invoiceId)
+            db.invoicePaymentQueries.insert(newId(), row.account_id, invoiceId, paidOn.toString(), maxOf(due, 0), "", "", now.ms, now.ms)
+            refreshPaid(invoiceId, now)
+        }
+    }
+
+    /** Removes every payment on [invoiceId], so it is no longer paid. */
+    suspend fun clearPayments(invoiceId: String) = withContext(ioContext) {
+        val now = clock.now()
+        db.transaction {
+            db.invoicePaymentQueries.softDeleteForInvoice(now.ms, invoiceId)
+            refreshPaid(invoiceId, now)
+        }
+    }
+
+    /** The invoice's own note (not a payment's), editable whether it is paid or not. */
     suspend fun setNote(invoiceId: String, note: String) = withContext(ioContext) {
         db.invoiceQueries.setNote(note.trim(), clock.now().ms, invoiceId)
     }
@@ -163,15 +228,89 @@ class InvoiceRepository(
             db.timeEntryQueries.clearInvoice(now.ms, invoiceId)
             entries.applyStatus(rows.map { it.id }, BillingStatus.Unbilled, now)
             db.invoiceItemQueries.softDeleteForInvoice(now.ms, invoiceId)
+            db.invoicePaymentQueries.softDeleteForInvoice(now.ms, invoiceId)
             db.invoiceQueries.softDelete(now.ms, invoiceId)
+        }
+    }
+
+    // ---- Inside transactions
+
+    private fun checked(number: String, entryIds: Collection<String>, extras: InvoiceExtras): String {
+        extras.items.forEach { item ->
+            if (item.description.isBlank()) throw TimeTrackingException("Every line item needs a description.")
+            if (item.quantityThousandths <= 0) throw TimeTrackingException("\"${item.description}\" needs a quantity above 0.")
+        }
+        val clean = number.trim().ifEmpty { throw TimeTrackingException("Enter an invoice number.") }
+        if (entryIds.isEmpty() && extras.items.isEmpty()) throw TimeTrackingException("There is nothing to invoice.")
+        return clean
+    }
+
+    private fun requireUniqueNumber(accountId: String, number: String, exceptId: String?) {
+        if (db.invoiceQueries.selectAll(accountId).executeAsList().any { it.id != exceptId && it.number.equals(number, ignoreCase = true) }) {
+            throw TimeTrackingException("Invoice $number already exists.")
+        }
+    }
+
+    /** Everything on the invoice row besides its status. The total is time + items + tax + adjustment. */
+    private fun write(
+        id: String, clientId: String?, number: String, issuedOn: LocalDate, periodFrom: LocalDate?, periodTo: LocalDate?,
+        worked: Duration, timeCents: Long?, showAmounts: Boolean, showNotes: Boolean, extras: InvoiceExtras, groupBy: ReportGrouping,
+        note: String, now: Instant,
+    ) {
+        // Tax on time is worked out from this invoice's own time.
+        val extras = extras.copy(timeCents = timeCents ?: 0)
+        val total = if (timeCents == null && extras.isEmpty) null else extras.totalCents
+        db.invoiceQueries.updateInvoice(
+            clientId, number, issuedOn.toString(), periodFrom?.toString(), periodTo?.toString(), worked.inWholeMinutes, total,
+            showAmounts.toLong(), showNotes.toLong(), note.trim(), extras.itemsCents, extras.taxRateId, extras.taxPercentThousandths,
+            extras.taxCents, extras.taxOnTime.toLong(), groupBy.name, extras.adjustCents, now.ms, id,
+        )
+    }
+
+    private fun insertItems(invoiceId: String, accountId: String, extras: InvoiceExtras, now: Instant) {
+        extras.items.forEachIndexed { i, item ->
+            db.invoiceItemQueries.insert(
+                newId(), accountId, invoiceId, i.toLong(), item.description.trim(), item.quantityThousandths, item.unitCents,
+                item.markupThousandths, item.taxable.toLong(), item.amountCents, now.ms, now.ms,
+            )
+        }
+    }
+
+    /** Puts [entryIds] on the invoice. They become invoiced, or paid if the invoice is; entries already paid stay paid. */
+    private fun linkEntries(invoiceId: String, entryIds: Collection<String>, invoicePaid: Boolean, now: Instant) {
+        val rows = entryIds.chunked(500).flatMap { db.timeEntryQueries.selectByIds(it).executeAsList() }
+        val added = rows.filter { it.invoice_id != invoiceId }
+        entryIds.chunked(500).forEach { db.timeEntryQueries.updateInvoice(invoiceId, now.ms, it) }
+        if (invoicePaid) entries.applyStatus(added.map { it.id }, BillingStatus.Paid, now)
+        else entries.applyStatus(added.filter { it.billing_status != BillingStatus.Paid.dbValue }.map { it.id }, BillingStatus.Invoiced, now)
+    }
+
+    private fun paidCents(invoiceId: String): Long =
+        db.invoicePaymentQueries.selectForInvoice(invoiceId).executeAsList().sumOf { it.amount_cents }
+
+    /**
+     * Paid once there is a payment and the payments reach the total. When that changes, the
+     * invoice's entries follow: all paid, or all back to invoiced.
+     */
+    private fun refreshPaid(invoiceId: String, now: Instant) {
+        val row = db.invoiceQueries.selectById(invoiceId).executeAsOneOrNull() ?: return
+        val payments = db.invoicePaymentQueries.selectForInvoice(invoiceId).executeAsList()
+        val paid = payments.isNotEmpty() && payments.sumOf { it.amount_cents } >= (row.total_cents ?: 0)
+        val status = if (paid) "paid" else "invoiced"
+        // Touch the row either way, so lists showing the paid amount update.
+        db.invoiceQueries.setStatus(status, now.ms, invoiceId)
+        if (status != row.status) {
+            val ids = db.timeEntryQueries.selectForInvoice(invoiceId).executeAsList().map { it.id }
+            entries.applyStatus(ids, if (paid) BillingStatus.Paid else BillingStatus.Invoiced, now)
         }
     }
 }
 
 private fun Boolean.toLong(): Long = if (this) 1L else 0L
 
-internal fun com.timewatch.shared.db.Invoice.toModel() = Invoice(
+internal fun com.timewatch.shared.db.Invoice.toModel(paidCents: Long = 0) = Invoice(
     id = id,
+    accountId = account_id,
     clientId = client_id,
     number = number,
     issuedOn = LocalDate.parse(issued_on),
@@ -191,5 +330,16 @@ internal fun com.timewatch.shared.db.Invoice.toModel() = Invoice(
     taxPercentThousandths = tax_percent_thousandths,
     taxCents = tax_cents,
     taxOnTime = tax_on_time != 0L,
-    groupBy = com.timewatch.shared.report.ReportGrouping.of(group_by),
+    groupBy = ReportGrouping.of(group_by),
+    adjustCents = adjust_cents,
+    paidCents = paidCents,
+)
+
+internal fun com.timewatch.shared.db.Invoice_payment.toModel() = InvoicePayment(
+    id = id,
+    invoiceId = invoice_id,
+    paidOn = LocalDate.parse(paid_on),
+    amountCents = amount_cents,
+    checkNumber = check_number,
+    note = note,
 )

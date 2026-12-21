@@ -1,0 +1,33 @@
+-- Schema v11: invoices can be edited, their total adjusted, and paid in several payments.
+-- adjust_cents: added to the total to round it (total_cents includes it).
+ALTER TABLE invoice ADD COLUMN adjust_cents INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE invoice_payment (
+    id TEXT NOT NULL PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES server_account(id),
+    invoice_id TEXT NOT NULL REFERENCES invoice(id),
+    -- ISO date (yyyy-mm-dd), local to the user.
+    paid_on TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    check_number TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX invoice_payment_invoice ON invoice_payment(invoice_id, paid_on);
+
+-- The note shown on an invoice was kept in paid_note; it moves to the invoice's own note.
+UPDATE invoice SET note = paid_note WHERE note = '' AND paid_note != '';
+UPDATE invoice SET paid_note = '' WHERE note = paid_note;
+
+-- Each invoice marked paid gets one payment for its whole total, with its date and check number.
+INSERT INTO invoice_payment (id, account_id, invoice_id, paid_on, amount_cents, check_number, note, created_at, updated_at, deleted_at, pending_sync)
+SELECT
+    lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' ||
+        substr('89ab', 1 + (abs(random()) % 4), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+    account_id, id, coalesce(paid_on, issued_on), coalesce(total_cents, 0), check_number, '', updated_at, updated_at, NULL, 1
+FROM invoice
+WHERE status = 'paid' AND deleted_at IS NULL;
