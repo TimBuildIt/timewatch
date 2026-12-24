@@ -151,6 +151,15 @@ Do not build the backend or complex synchronization before the basic local appli
 - Do not overengineer hypothetical future features, but avoid choices that unnecessarily restrict future expansion.
 
 
+## Saving Tokens
+
+Use cheaper models for simpler work automatically, without being asked. This is standing permission to start subagents for it.
+
+- **Haiku:** searching and reading many files, running builds or tests and summarizing the output, simple lookups.
+- **Sonnet:** routine, well-described edits, clicking through the app on the emulator, writing docs or release notes.
+- **Main model:** anything touching money, saved data, migrations or sync, hard bugs, design decisions, and the final check of what a subagent did.
+- Only hand work off when it saves tokens. A subagent starts without this conversation, so do small jobs (a few tool calls) directly, and give it a short, complete brief.
+
 ## UI Rules
 
 -Prioritize squared off elements
