@@ -119,7 +119,8 @@ class TimeEntryRepository(
             if (entries.selectRunning(accountId).executeAsOneOrNull() != null) {
                 throw TimeTrackingException("You're already punched in.")
             }
-            requireNoConflict(accountId, start, end = null, excludeId = "")
+            // Only work up to now: entries planned for later don't stop the timer.
+            requireNoConflict(accountId, start, end = now, excludeId = "")
             val id = newId()
             insert(id, accountId, start, null, "", now, work, 0, Mileage.NONE)
             id
@@ -143,8 +144,11 @@ class TimeEntryRepository(
             }
             val active = pauses.selectForEntry(running.id).executeAsList().filter { it.end_at == null }
             active.forEach { pauses.softDeleteById(now.ms, it.id) }
-            val endMs = (active.minOfOrNull { it.start_at } ?: end.ms).coerceAtMost(end.ms)
+            // Never before the start, which may have been moved to after the break began.
+            val endMs = (active.minOfOrNull { it.start_at } ?: end.ms).coerceAtMost(end.ms).coerceAtLeast(running.start_at)
             entries.updateEnd(endMs, now.ms, running.id)
+            // An entry marked paid while it ran gets its amount locked now that it is finished.
+            if (running.billing_status == BillingStatus.Paid.dbValue) applyStatus(listOf(running.id), BillingStatus.Paid, now, relock = true)
         }
     }
 
@@ -225,7 +229,10 @@ class TimeEntryRepository(
             }
             if (end != null) validateTimes(start, end, now)
             else if (start > now) throw TimeTrackingException("A running entry can't start in the future.")
-            if (!allowOverlap) requireNoConflict(existing.account_id, start, end, excludeId = id)
+            if (!allowOverlap) requireNoConflict(existing.account_id, start, end ?: now, excludeId = id)
+
+            // Stopping it by giving it an end time drops a break that is still running, like punching out.
+            if (end != null) pauses.selectForEntry(id).executeAsList().filter { it.end_at == null }.forEach { pauses.softDeleteById(now.ms, it.id) }
 
             var manual = existing.break_minutes.toInt()
             if (breakMinutes != null) {
@@ -328,14 +335,14 @@ class TimeEntryRepository(
     }
 
     /**
-     * The first other entry that overlaps [start]..[end] (end null = still running), or null.
+     * The first other entry that overlaps [start]..[end] (end null = still running: up to now), or null.
      * Used to warn before saving an overlapping entry.
      */
     suspend fun findOverlap(accountId: String, start: Instant, end: Instant?, excludeId: String?): TimeEntry? = withContext(ioContext) {
         entries.selectFirstConflict(
             accountId = accountId,
             excludeId = excludeId ?: "",
-            rangeEnd = end?.ms ?: Long.MAX_VALUE,
+            rangeEnd = (end ?: clock.now()).ms,
             rangeStart = start.ms,
         ).executeAsOneOrNull()?.let { it.toModel(pausesOf(it.id)) }
     }
@@ -383,7 +390,8 @@ class TimeEntryRepository(
                 row.toModel(pausesByEntry[row.id].orEmpty()).let { if (it.id in targets) it.copy(lockedAmountCents = null) else it }
             }
             val sheet = Timesheet(models, periods, now)
-            list.forEach { entries.updateLockedAmount(sheet.entryAmount(it.id), now.ms, it.id) }
+            // A running entry isn't finished: it is locked when it stops.
+            list.forEach { entries.updateLockedAmount(if (it.end_at == null) null else sheet.entryAmount(it.id), now.ms, it.id) }
         }
     }
 
@@ -428,11 +436,11 @@ class TimeEntryRepository(
         if (breakMinutes > (end - start).inWholeMinutes) throw TimeTrackingException("The break is longer than the entry.")
     }
 
-    private fun requireNoConflict(accountId: String, start: Instant, end: Instant?, excludeId: String) {
+    private fun requireNoConflict(accountId: String, start: Instant, end: Instant, excludeId: String) {
         val conflict = entries.selectFirstConflict(
             accountId = accountId,
             excludeId = excludeId,
-            rangeEnd = end?.ms ?: Long.MAX_VALUE,
+            rangeEnd = end.ms,
             rangeStart = start.ms,
         ).executeAsOneOrNull() ?: return
         throw TimeTrackingException(

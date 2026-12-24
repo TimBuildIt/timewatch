@@ -265,3 +265,12 @@ Migration `8.sqm` is additive. It adds `archived` to client, project and task, a
 - **Editing** reuses the invoice builder (`InvoiceEdit`): it starts with the invoice's own entries ("Only the N entries on this invoice"), items, tax, discount, note and date, in the invoice's own company. Entries taken off go back to not invoiced; entries added follow the invoice's status. While the entries are unchanged the saved time amount is kept, because imported invoices can have entries without rates; changing them works the amount out again.
 - **Discount**: stored as cents in `adjust_cents` (negative takes off) and included in `total_cents`. The editor shows a Discount % box and the Invoice total box tied together; whichever is typed last is kept as items change. PDF, CSV and the details show "Discount 0.25%" (an increase shows as "Adjustment"). The PDF and CSV take the time amount from `InvoiceExtras.timeCents`, the invoice's own, not from the entries' rates.
 - Opened invoices fold their PDF preview and entries under headings (PDF first), closed by default.
+
+## 30. 1.1.1: audit fixes
+
+- **Invoices bill whole entries.** `ReportBuilder.build(wholeEntries = true)` puts an entry on the day it starts and counts all of it, because linking an entry marks the whole entry invoiced. Statistics and the calendar still split work at midnight. Running entries are filtered out before the total is added up.
+- **A saved invoice's time amount wins** (`Invoice.timeCents`). Its PDF rows are worked out from the entries together with the rest of their weeks (for weekly overtime), but the total is the saved one. When the two differ the invoice says so, and the editor offers the recalculated amount; it never changes by itself.
+- **Combining and converting** (`Reshape.carrySettings`): an item created for the move takes over the default rate, own rate (`rate.moveOwner`) and archived state of the item it replaces. An item that was already there keeps its own.
+- **Overlap checks for a running entry** go up to now rather than forever, so planned entries don't block the timer.
+- **Safety copies** (`files/backups`) are listed under Backup & restore, trimmed to the newest 10 after each new one is written, and left out of Android's cloud backup (25 MB limit).
+- **Replayed intents.** `MainActivity` ignores its launch intent when Android recreates it or opens it from recent apps, so an old Stop & edit can't stop a newer timer.

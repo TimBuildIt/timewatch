@@ -128,11 +128,17 @@ fun StatsScreen() {
     }
     val entries by remember(range) { vm.observe(range) }.collectAsStateWithLifecycle(emptyList())
     val sheet = remember(entries, now, catalog, periods) { vm.timesheet(entries, now, catalog) }
-    // Invoice line items (parts, materials) count as income on the invoice's date. Tax is not income.
+    // Invoice line items (parts, materials) count as income on the invoice's date, less its discount. Tax is not income.
     val container = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.timewatch.app.TimewatchApp).container
     val invoices by remember { container.scopedInvoices() }.collectAsStateWithLifecycle(emptyList())
+    // A discount only counts when the work it was taken off does: imported entries can have no rate, and so no money here.
+    val unpriced = remember(entries) {
+        entries.filter { it.invoiceId != null }.groupBy { it.invoiceId }
+            .filterValues { l -> l.all { it.hourlyRateCents == null && (it.lockedAmountCents ?: 0L) == 0L && (it.mileageCents ?: 0L) == 0L } }.keys
+    }
+    fun discountOf(i: com.timewatch.shared.model.Invoice): Long = if (i.itemsCents == 0L && i.id in unpriced) 0L else i.adjustCents
     fun items(start: LocalDate, end: LocalDate, include: (com.timewatch.shared.model.Invoice) -> Boolean = { true }): Long =
-        invoices.filter { it.itemsCents != 0L && it.issuedOn >= start && it.issuedOn < end && include(it) }.sumOf { it.itemsCents }
+        invoices.filter { it.issuedOn >= start && it.issuedOn < end && include(it) }.sumOf { it.itemsCents + discountOf(it) }
 
     val (from, to) = when (period) {
         StatPeriod.Week -> weekFrom to weekFrom.plus(1, DateTimeUnit.WEEK)
@@ -147,6 +153,7 @@ fun StatsScreen() {
     val inPeriod = sheet.entries(from, to)
     val mileageCents: Long = inPeriod.filter { periods.dateOf(it.start).let { d -> d >= from && d < to } }.sumOf { it.mileageCents ?: 0L }
     val itemsCents = items(from, to)
+    val discountCents = invoices.filter { it.issuedOn >= from && it.issuedOn < to }.sumOf { discountOf(it) }
     val amount = (totals.amountCents ?: 0) + itemsCents
     val hours = totals.worked.toDouble(DurationUnit.HOURS)
     // Per hour of work only: mileage and line items are left out.
@@ -166,7 +173,7 @@ fun StatsScreen() {
 
     // Per client, largest share of hours first.
     val byClient = remember(sheet, from, to, catalog, invoices) {
-        (inPeriod.map { it.work.clientId } + invoices.filter { it.itemsCents != 0L && it.issuedOn >= from && it.issuedOn < to }.map { it.clientId }).distinct().map { id ->
+        (inPeriod.map { it.work.clientId } + invoices.filter { it.itemsCents + discountOf(it) != 0L && it.issuedOn >= from && it.issuedOn < to }.map { it.clientId }).distinct().map { id ->
             val t = sheet.totals(from, to) { it.work.clientId == id }
             ClientShare(catalog.client(id)?.name ?: "No client", id, t.worked, (t.amountCents ?: 0) + items(from, to) { it.clientId == id })
         }.sortedByDescending { it.worked }.let { list ->
@@ -192,8 +199,8 @@ fun StatsScreen() {
             label, t.worked, amountLabel = cents.takeIf { it > 0 }?.let { shortMoney(it, currency) },
             parts = if (!coloring.byClient) com.timewatch.app.ui.components.statusParts(t) else {
                 val clients = sheet.clientTotals(start, end)
-                val extra = invoices.filter { it.itemsCents != 0L && it.issuedOn >= start && it.issuedOn < end }
-                    .groupBy { it.clientId }.mapValues { (_, l) -> l.sumOf { it.itemsCents } }
+                val extra = invoices.filter { it.itemsCents + discountOf(it) != 0L && it.issuedOn >= start && it.issuedOn < end }
+                    .groupBy { it.clientId }.mapValues { (_, l) -> l.sumOf { it.itemsCents + discountOf(it) } }
                 barClients += clients.filterValues { it.worked > Duration.ZERO }.keys
                 com.timewatch.app.ui.components.chartParts(coloring, t, clients, barColors, extra)
             },
@@ -276,7 +283,12 @@ fun StatsScreen() {
                 Row {
                     Cell(
                         "Total",
-                        "${totals.worked.formatHm()}\n${formatMoney(amount, currency)}" + if (itemsCents != 0L) "\nincl. ${formatMoney(itemsCents, currency)} items" else "",
+                        "${totals.worked.formatHm()}\n${formatMoney(amount, currency)}" + (if (itemsCents != discountCents) "\nincl. ${formatMoney(itemsCents - discountCents, currency)} items" else "") +
+                            when {
+                                discountCents < 0 -> "\nless ${formatMoney(-discountCents, currency)} discount"
+                                discountCents > 0 -> "\nincl. ${formatMoney(discountCents, currency)} adjustment"
+                                else -> ""
+                            },
                         Modifier.weight(1f),
                     )
                     Cell("Hourly", effective?.let { formatMoney(it, currency) + "/h" } ?: "—", Modifier.weight(1f))

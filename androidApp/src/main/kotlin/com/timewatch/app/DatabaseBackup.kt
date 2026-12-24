@@ -88,21 +88,34 @@ class DatabaseBackup(private val context: Context, private val container: AppCon
     }
 
     /** Validates [uri], keeps a safety copy of the current data, swaps the file in and restarts the app. */
-    suspend fun importFrom(uri: Uri) = withContext(Dispatchers.IO) {
+    suspend fun importFrom(uri: Uri) = replaceWith("before-import") {
+        context.contentResolver.openInputStream(uri) ?: throw TimeTrackingException("Couldn't open that file.")
+    }
+
+    /** The copies kept before each import, restore and wipe, newest first. */
+    suspend fun safetyCopies(): List<SafetyCopy> = withContext(Dispatchers.IO) {
+        backupsDir().listFiles().orEmpty().filter { it.name.endsWith(".db") }.sortedByDescending { it.lastModified() }
+            .map { SafetyCopy(it, kotlinx.datetime.Instant.fromEpochMilliseconds(it.lastModified()), it.length()) }
+    }
+
+    /** Replaces the current data with [copy] (keeping a copy of the current data first) and restarts the app. */
+    suspend fun restore(copy: SafetyCopy) = replaceWith("before-restore") { copy.file.inputStream() }
+
+    suspend fun deleteCopy(copy: SafetyCopy) = withContext(Dispatchers.IO) {
+        if (!copy.file.delete() && copy.file.exists()) throw IOException("Couldn't delete that copy.")
+    }
+
+    private suspend fun replaceWith(copyName: String, open: () -> java.io.InputStream) = withContext(Dispatchers.IO) {
         val dbFile = local.file
         val incoming = File(dbFile.parentFile, "${dbFile.name}.importing")
         try {
-            val input = context.contentResolver.openInputStream(uri)
-                ?: throw TimeTrackingException("Couldn't open that file.")
-            input.use { src -> incoming.outputStream().use { src.copyTo(it) } }
+            open().use { src -> incoming.outputStream().use { src.copyTo(it) } }
             if (TimetrackerReader.isTimetrackerBackup(incoming)) {
                 throw TimeTrackingException("That is a Time Tracker backup. Use \"Import from Time Tracker\" instead.")
             }
             LocalDatabase.validateBackup(incoming)
 
-            val backups = File(context.filesDir, "backups").apply { mkdirs() }
-            val stamp = Clock.System.now().toString().replace(":", "-").substringBefore(".")
-            File(backups, "before-import-$stamp.db").outputStream().use { local.snapshotTo(it) }
+            safetyCopy(copyName)
         } catch (e: Exception) {
             incoming.delete()
             throw e
@@ -145,10 +158,19 @@ class DatabaseBackup(private val context: Context, private val container: AppCon
     }
 
     private fun safetyCopy(prefix: String) {
-        val backups = File(context.filesDir, "backups").apply { mkdirs() }
         val stamp = Clock.System.now().toString().replace(":", "-").substringBefore(".")
-        File(backups, "$prefix-$stamp.db").outputStream().use { local.snapshotTo(it) }
+        val file = File(backupsDir(), "$prefix-$stamp.db")
+        try {
+            file.outputStream().use { local.snapshotTo(it) }
+        } catch (e: Exception) {
+            file.delete()
+            throw e
+        }
+        // Only once the new one is safely written: the newest ones stay, the oldest go.
+        backupsDir().listFiles().orEmpty().filter { it.name.endsWith(".db") }.sortedByDescending { it.lastModified() }.drop(MAX_COPIES).forEach { it.delete() }
     }
+
+    private fun backupsDir() = File(context.filesDir, "backups").apply { mkdirs() }
 
     private fun restart() {
         val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
@@ -160,6 +182,19 @@ class DatabaseBackup(private val context: Context, private val container: AppCon
     fun suggestedFileName(company: String? = null): String =
         "timewatch-" + (company?.let { it.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-').lowercase().ifEmpty { "company" } + "-" } ?: "backup-") +
             "${Clock.System.now().toString().substringBefore("T")}.db"
+}
+
+/** How many safety copies are kept. */
+const val MAX_COPIES = 10
+
+/** A copy of the whole database, kept inside the app before something replaced or erased it. */
+data class SafetyCopy(val file: File, val savedAt: kotlinx.datetime.Instant, val bytes: Long) {
+    val reason: String get() = when {
+        file.name.startsWith("before-wipe") -> "Before wiping the database"
+        file.name.startsWith("before-restore") -> "Before restoring a copy"
+        file.name.startsWith("before-timetracker") -> "Before a Time Tracker import"
+        else -> "Before importing a backup"
+    }
 }
 
 /** Tables whose rows belong to one company (by account_id). */

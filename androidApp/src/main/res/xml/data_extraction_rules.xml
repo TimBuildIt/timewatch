@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and newer. The safety copies aren't sent to Google's 25 MB backup, but do move to a new phone. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="backups/" />
+    </cloud-backup>
+</data-extraction-rules>

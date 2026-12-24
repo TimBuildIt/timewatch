@@ -80,15 +80,24 @@ class CatalogRepository(
         db.rateQueries.selectAll(accountId).asFlow().mapToList(ioContext),
         db.mileageRateQueries.selectAll(accountId).asFlow().mapToList(ioContext),
     ) { clients, projects, tasks, rates, mileage ->
+        // Imported or combined items may have a default rate without saying where it comes from.
+        val owned = rates.filter { it.client_id != null || it.project_id != null }.associate { it.id to (it.client_id ?: it.project_id) }
+        fun mode(saved: String, defaultRate: String?, id: String): RateMode = RateMode.of(saved).let {
+            if (it != RateMode.Off || defaultRate == null) it else if (owned[defaultRate] == id) RateMode.Own else RateMode.List
+        }
+        fun listRate(saved: String, defaultRate: String?, listRate: String?, id: String) = listRate ?: defaultRate.takeIf { mode(saved, defaultRate, id) == RateMode.List }
         Catalog(
             clients = clients.map {
 Client(
                     it.id, it.name, it.default_rate_id, it.deleted_at != null, ContactInfo(it.address, it.phone, it.email, it.notes),
-                    archived = it.archived != 0L, rateMode = RateMode.of(it.rate_mode), listRateId = it.list_rate_id,
+                    archived = it.archived != 0L, rateMode = mode(it.rate_mode, it.default_rate_id, it.id), listRateId = listRate(it.rate_mode, it.default_rate_id, it.list_rate_id, it.id),
                 )
             },
             projects = projects.map {
-                Project(it.id, it.client_id, it.name, it.default_rate_id, it.deleted_at != null, archived = it.archived != 0L, rateMode = RateMode.of(it.rate_mode), listRateId = it.list_rate_id)
+                Project(
+                    it.id, it.client_id, it.name, it.default_rate_id, it.deleted_at != null, archived = it.archived != 0L,
+                    rateMode = mode(it.rate_mode, it.default_rate_id, it.id), listRateId = listRate(it.rate_mode, it.default_rate_id, it.list_rate_id, it.id),
+                )
             },
             tasks = tasks.map {
                 Task(it.id, it.project_id, it.name, it.deleted_at != null, archived = it.archived != 0L, defaultRateId = it.default_rate_id, rateMode = RateMode.of(it.rate_mode), listRateId = it.list_rate_id)
@@ -367,8 +376,8 @@ Client(
         ids.forEach { id ->
             val name = reshape.name(kind, id)
             val target = when (to) {
-                CatalogKind.Client -> reshape.underClient(clientNamed(accountId, name))
-                CatalogKind.Project -> reshape.underProject(projectNamed(accountId, name, parentId))
+                CatalogKind.Client -> reshape.underClient(clientNamed(accountId, name, reshape::markNew))
+                CatalogKind.Project -> reshape.underProject(projectNamed(accountId, name, parentId, reshape::markNew))
                 CatalogKind.Task -> {
                     val project = parentId ?: throw TimeTrackingException("Pick the project the tasks go in.")
                     reshape.tasksNamed(name, project)
@@ -385,6 +394,9 @@ Client(
 
     private inner class Reshape(private val accountId: String) {
         private val now = now()
+        /** Items made for this move that haven't taken over the settings of what they replace yet. */
+        private val fresh = HashSet<String>()
+        fun markNew(id: String) { fresh += id }
         private fun clients() = db.clientQueries.selectAll(accountId).executeAsList()
         private fun projects() = db.projectQueries.selectAll(accountId).executeAsList()
         private fun tasks() = db.taskQueries.selectAll(accountId).executeAsList()
@@ -397,29 +409,29 @@ Client(
 
         /** Into client [clientId]: the first name below becomes a project, the rest a task. */
         fun underClient(clientId: String) = Placement { below ->
-            val project = below.firstOrNull()?.let { projectNamed(accountId, it, clientId) }
-            val task = below.drop(1).joinName()?.let { taskNamed(accountId, it, project) }
+            val project = below.firstOrNull()?.let { projectNamed(accountId, it, clientId, ::markNew) }
+            val task = below.drop(1).joinName()?.let { taskNamed(accountId, it, project, ::markNew) }
             Triple(clientId, project, task)
         }
 
         /** Into project [projectId]: the names below become one task. */
         fun underProject(projectId: String) = Placement { below ->
             val client = projects().first { it.id == projectId }.client_id
-            Triple(client, projectId, below.joinName()?.let { taskNamed(accountId, it, projectId) })
+            Triple(client, projectId, below.joinName()?.let { taskNamed(accountId, it, projectId, ::markNew) })
         }
 
         /** Into task [taskId] itself (names below, if any, make sibling tasks "Task – below"). */
         fun intoTask(taskId: String) = Placement { below ->
             val task = tasks().first { it.id == taskId }
             val client = projects().firstOrNull { it.id == task.project_id }?.client_id
-            val id = if (below.isEmpty()) taskId else taskNamed(accountId, (listOf(task.name) + below).joinName()!!, task.project_id)
+            val id = if (below.isEmpty()) taskId else taskNamed(accountId, (listOf(task.name) + below).joinName()!!, task.project_id, ::markNew)
             Triple(client, task.project_id, id)
         }
 
         /** Tasks named "[base]" or "[base] – below" in project [projectId]. */
         fun tasksNamed(base: String, projectId: String) = Placement { below ->
             val client = projects().first { it.id == projectId }.client_id
-            Triple(client, projectId, taskNamed(accountId, (listOf(base) + below).joinName()!!, projectId))
+            Triple(client, projectId, taskNamed(accountId, (listOf(base) + below).joinName()!!, projectId, ::markNew))
         }
 
         fun relocate(kind: CatalogKind, id: String, target: Placement) {
@@ -428,19 +440,21 @@ Client(
             val projectName = projectRows.associate { it.id to it.name }
             val taskName = taskRows.associate { it.id to it.name }
             // The item's own projects and tasks, so empty ones move too.
+            // A new item takes over the default rate and archived state of the one it replaces; one that was there keeps its own.
+            fun place(from: CatalogKind, fromId: String, below: List<String>) = carrySettings(from, fromId, target.place(below))
             when (kind) {
                 CatalogKind.Client -> {
-                    target.place(emptyList())
+                    place(CatalogKind.Client, id, emptyList())
                     projectRows.filter { it.client_id == id && it.deleted_at == null }.forEach { p ->
-                        target.place(listOf(p.name))
-                        taskRows.filter { it.project_id == p.id && it.deleted_at == null }.forEach { t -> target.place(listOf(p.name, t.name)) }
+                        place(CatalogKind.Project, p.id, listOf(p.name))
+                        taskRows.filter { it.project_id == p.id && it.deleted_at == null }.forEach { t -> place(CatalogKind.Task, t.id, listOf(p.name, t.name)) }
                     }
                 }
                 CatalogKind.Project -> {
-                    target.place(emptyList())
-                    taskRows.filter { it.project_id == id && it.deleted_at == null }.forEach { t -> target.place(listOf(t.name)) }
+                    place(CatalogKind.Project, id, emptyList())
+                    taskRows.filter { it.project_id == id && it.deleted_at == null }.forEach { t -> place(CatalogKind.Task, t.id, listOf(t.name)) }
                 }
-                CatalogKind.Task -> target.place(emptyList())
+                CatalogKind.Task -> place(CatalogKind.Task, id, emptyList())
             }
             // Its entries.
             db.timeEntryQueries.selectAllActive(accountId).executeAsList().forEach { e ->
@@ -454,9 +468,10 @@ Client(
             }
             when (kind) {
                 CatalogKind.Client -> {
-                    val newClient = target.place(emptyList()).first
+                    val (newClient, newProject, _) = target.place(emptyList())
                     db.invoiceQueries.moveClient(newClient, now, id)
-                    if (newClient != null) keepClientRate(id, newClient)
+                    // Only when it became (part of) a client: a client turned into a project doesn't set its new client's rate.
+                    if (newClient != null && newProject == null) keepClientRate(id, newClient)
                     projectRows.filter { it.client_id == id && it.deleted_at == null }.forEach { db.taskQueries.softDeleteForProject(now, it.id) }
                     db.projectQueries.softDeleteForClient(now, id)
                     db.clientQueries.softDelete(now, id)
@@ -469,6 +484,36 @@ Client(
             }
         }
 
+        /** Copies the default rate (own or from the list) and archived state of [fromId] onto the item it became, if that item is new. */
+        private fun carrySettings(from: CatalogKind, fromId: String, to: Triple<String?, String?, String?>) {
+            val (client, project, task) = to
+            val toKind = if (task != null) CatalogKind.Task else if (project != null) CatalogKind.Project else CatalogKind.Client
+            val toId = task ?: project ?: client ?: return
+            if (!fresh.remove(toId)) return
+            val (settings, archived) = when (from) {
+                CatalogKind.Client -> clients().first { it.id == fromId }.let { Triple(it.rate_mode, it.list_rate_id, it.default_rate_id) to it.archived }
+                CatalogKind.Project -> projects().first { it.id == fromId }.let { Triple(it.rate_mode, it.list_rate_id, it.default_rate_id) to it.archived }
+                CatalogKind.Task -> tasks().first { it.id == fromId }.let { Triple(it.rate_mode, it.list_rate_id, it.default_rate_id) to it.archived }
+            }
+            val (mode, listRate, defaultRate) = settings
+            db.rateQueries.selectAll(accountId).executeAsList().firstOrNull { r ->
+                r.deleted_at == null && fromId == when (from) {
+                    CatalogKind.Client -> r.client_id
+                    CatalogKind.Project -> r.project_id
+                    CatalogKind.Task -> r.task_id
+                }
+            }?.let { own ->
+                db.rateQueries.moveOwner(
+                    toId.takeIf { toKind == CatalogKind.Client }, toId.takeIf { toKind == CatalogKind.Project }, toId.takeIf { toKind == CatalogKind.Task }, now, own.id,
+                )
+            }
+            when (toKind) {
+                CatalogKind.Client -> { db.clientQueries.setRate(mode, listRate, defaultRate, now, toId); db.clientQueries.setArchived(archived, now, toId) }
+                CatalogKind.Project -> { db.projectQueries.setRate(mode, listRate, defaultRate, now, toId); db.projectQueries.setArchived(archived, now, toId) }
+                CatalogKind.Task -> { db.taskQueries.setRate(mode, listRate, defaultRate, now, toId); db.taskQueries.setArchived(archived, now, toId) }
+            }
+        }
+
         /** A client folded into [into] hands over its own rate and default rate when [into] has none. */
         private fun keepClientRate(from: String, into: String) {
             val rates = db.rateQueries.selectAll(accountId).executeAsList().filter { it.deleted_at == null }
@@ -478,26 +523,27 @@ Client(
             val target = clients().first { it.id == into }
             val usable = source.default_rate_id?.takeIf { rate -> rates.any { it.id == rate && (it.client_id == null || it.id == own?.id) } }
             if (target.default_rate_id == null && usable != null && (usable != own?.id || rates.none { it.client_id == into })) {
-                db.clientQueries.update(target.name, usable, now, into)
+                if (usable == own?.id) db.clientQueries.setRate(RateMode.Own.name, target.list_rate_id, usable, now, into)
+                else db.clientQueries.setRate(RateMode.List.name, usable, usable, now, into)
             }
         }
     }
 
     private fun List<String>.joinName(): String? = filter { it.isNotBlank() }.joinToString(" – ").ifEmpty { null }
 
-    private fun clientNamed(accountId: String, name: String): String =
+    private fun clientNamed(accountId: String, name: String, onNew: (String) -> Unit): String =
         db.clientQueries.selectAll(accountId).executeAsList().firstOrNull { it.deleted_at == null && it.name.equals(name, ignoreCase = true) }?.id
-            ?: newId().also { db.clientQueries.insert(it, accountId, name.trim(), null, now(), now()) }
+            ?: newId().also { db.clientQueries.insert(it, accountId, name.trim(), null, now(), now()); onNew(it) }
 
-    private fun projectNamed(accountId: String, name: String, clientId: String?): String =
+    private fun projectNamed(accountId: String, name: String, clientId: String?, onNew: (String) -> Unit): String =
         db.projectQueries.selectAll(accountId).executeAsList()
             .firstOrNull { it.deleted_at == null && it.client_id == clientId && it.name.equals(name, ignoreCase = true) }?.id
-            ?: newId().also { db.projectQueries.insert(it, accountId, clientId, name.trim(), null, now(), now()) }
+            ?: newId().also { db.projectQueries.insert(it, accountId, clientId, name.trim(), null, now(), now()); onNew(it) }
 
-    private fun taskNamed(accountId: String, name: String, projectId: String?): String =
+    private fun taskNamed(accountId: String, name: String, projectId: String?, onNew: (String) -> Unit): String =
         db.taskQueries.selectAll(accountId).executeAsList()
             .firstOrNull { it.deleted_at == null && it.project_id == projectId && it.name.equals(name, ignoreCase = true) }?.id
-            ?: newId().also { db.taskQueries.insert(it, accountId, name.trim(), projectId, now(), now()) }
+            ?: newId().also { db.taskQueries.insert(it, accountId, name.trim(), projectId, now(), now()); onNew(it) }
 
     // ---- Rates
 
@@ -506,7 +552,7 @@ Client(
         requireOvertime(overtime)
         val clean = name.trim()
         db.rateQueries.selectAll(accountId).executeAsList()
-            .firstOrNull { it.deleted_at == null && it.client_id == null && it.hourly_cents == hourlyCents && it.name.equals(clean, ignoreCase = true) }
+            .firstOrNull { it.deleted_at == null && it.client_id == null && it.project_id == null && it.task_id == null && it.hourly_cents == hourlyCents && it.name.equals(clean, ignoreCase = true) }
             ?.let { return@write it.id }
         newId().also {
             db.rateQueries.insert(

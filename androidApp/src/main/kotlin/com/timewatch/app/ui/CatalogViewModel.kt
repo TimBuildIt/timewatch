@@ -114,8 +114,8 @@ class CatalogViewModel(private val container: AppContainer) : ViewModel() {
 
     fun deleteMileageRate(id: String) = run({ repo.deleteMileageRate(id) }, {})
 
-    fun addTaxRate(input: TaxInput, onAdded: (String) -> Unit = {}) =
-        run({ repo.addTaxRate(accountId, input.name, input.percentThousandths) }, onAdded)
+    fun addTaxRate(input: TaxInput, account: String? = null, onAdded: (String) -> Unit = {}) =
+        run({ repo.addTaxRate(account ?: accountId, input.name, input.percentThousandths) }, onAdded)
 
     fun updateTaxRate(id: String, input: TaxInput, onDone: () -> Unit = {}) =
         run({ repo.updateTaxRate(id, input.name, input.percentThousandths) }, { onDone() })

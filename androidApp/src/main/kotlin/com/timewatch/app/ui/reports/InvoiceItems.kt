@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,6 +100,12 @@ private data class ItemDraft(
     }
 }
 
+/** Keeps half-typed items when the screen turns, the card scrolls away or Android closes the app. */
+private val ItemDraftsSaver = androidx.compose.runtime.saveable.listSaver<androidx.compose.runtime.snapshots.SnapshotStateList<ItemDraft>, String>(
+    save = { list -> list.flatMap { listOf(it.key, it.description, it.qty, it.price, it.markup, it.taxable.toString()) } },
+    restore = { l -> mutableStateListOf<ItemDraft>().apply { l.chunked(6).forEach { add(ItemDraft(it[0], it[1], it[2], it[3], it[4], it[5].toBoolean())) } } },
+)
+
 @OptIn(ExperimentalUuidApi::class)
 private fun newKey() = Uuid.random().toString()
 
@@ -117,7 +124,7 @@ fun InvoiceItemsCard(
     onChange: (InvoiceExtras) -> Unit,
 ) {
     // An invoice being edited starts with its own items.
-    val drafts = remember {
+    val drafts = rememberSaveable(saver = ItemDraftsSaver) {
         mutableStateListOf<ItemDraft>().apply {
             extras.items.forEach { i ->
                 add(
@@ -173,7 +180,7 @@ fun InvoiceItemsCard(
 
 /** The invoice's tax rate; a new one can be typed in. */
 @Composable
-fun TaxPicker(extras: InvoiceExtras, catalog: Catalog, catalogVm: CatalogViewModel, onChange: (InvoiceExtras) -> Unit) {
+fun TaxPicker(extras: InvoiceExtras, catalog: Catalog, catalogVm: CatalogViewModel, accountId: String, onChange: (InvoiceExtras) -> Unit) {
     val currentExtras by rememberUpdatedState(extras)
     PickerField(
         label = "Tax",
@@ -187,7 +194,7 @@ fun TaxPicker(extras: InvoiceExtras, catalog: Catalog, catalogVm: CatalogViewMod
         noneLabel = "No tax",
         onAdd = { text ->
             TaxInput.parse(text)?.let { input ->
-                catalogVm.addTaxRate(input) { id ->
+                catalogVm.addTaxRate(input, account = accountId) { id ->
                     onChange(currentExtras.copy(taxRateId = id, taxName = input.name, taxPercentThousandths = input.percentThousandths))
                 }
             }
@@ -336,8 +343,8 @@ private fun DiscountAndTotal(extras: InvoiceExtras, currency: String, onAdjust: 
     val total = extras.totalCents
     val currentAdjust by rememberUpdatedState(onAdjust)
     // What was typed last: a percent (kept as items change) or a total (kept as items change).
-    var keptPercent by remember { mutableStateOf<Long?>(null) }
-    var keptTotal by remember { mutableStateOf<Long?>(null) }
+    var keptPercent by rememberSaveable { mutableStateOf<Long?>(null) }
+    var keptTotal by rememberSaveable { mutableStateOf<Long?>(null) }
     androidx.compose.runtime.LaunchedEffect(base) {
         keptPercent?.let { pct -> currentAdjust(-com.timewatch.shared.model.taxAmount(base, pct)) }
         keptTotal?.let { t -> currentAdjust(t - base) }

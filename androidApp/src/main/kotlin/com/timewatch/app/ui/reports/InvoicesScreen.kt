@@ -87,7 +87,9 @@ import com.timewatch.shared.report.ExportOptions
 import com.timewatch.shared.report.ReportBuilder
 import com.timewatch.shared.report.TimeReport
 import com.timewatch.shared.time.formatHoursMinutes
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.datetime.plus
 
 /** Invoices tab: the invoice history, newest first. + makes a new invoice. */
 @Composable
@@ -96,14 +98,30 @@ fun InvoicesScreen() {
     val requestContainer = (LocalContext.current.applicationContext as TimewatchApp).container
     val request by requestContainer.invoiceRequests.collectAsStateWithLifecycle()
     // Entries picked on the calendar: a fresh builder preset with them.
-    var preset by remember { mutableStateOf<com.timewatch.app.InvoiceRequest?>(null) }
+    var preset by rememberSaveable(stateSaver = InvoiceRequestSaver) { mutableStateOf<com.timewatch.app.InvoiceRequest?>(null) }
     LaunchedEffect(request) {
         request?.let { preset = it; building = true; requestContainer.invoiceRequests.value = null }
     }
     // An invoice being edited, in the same screen as a new one.
+    // Only its id is kept when the screen turns; what was typed is kept by the builder itself.
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingInvoice by remember { mutableStateOf<InvoiceEdit?>(null) }
-    editingInvoice?.let { edit ->
-        key(edit) { InvoiceBuilder(edit = edit, onBack = { editingInvoice = null }) }
+    LaunchedEffect(editingId) {
+        val id = editingId
+        if (id == null) editingInvoice = null
+        else {
+            var found: InvoiceEdit? = null
+            requestContainer.runAction {
+                val invoice = requestContainer.invoices.get(id) ?: return@runAction
+                val taxes = requestContainer.catalogs.first { it.isNotEmpty() }[invoice.accountId]
+                val extras = requestContainer.invoices.extras(invoice, taxes?.taxRate(invoice.taxRateId)?.name.orEmpty())
+                found = InvoiceEdit(invoice, extras, requestContainer.invoices.entryIds(id))
+            }
+            if (found == null) editingId = null else editingInvoice = found
+        }
+    }
+    editingId?.let { id ->
+        editingInvoice?.takeIf { it.invoice.id == id }?.let { edit -> key(id) { InvoiceBuilder(edit = edit, onBack = { editingId = null }) } }
         return
     }
     if (building) {
@@ -175,7 +193,7 @@ fun InvoicesScreen() {
                     (taskFilter.isEmpty() || tasksOf[inv.id].orEmpty().any { it in taskFilter }) &&
                     (statusFilter.isEmpty() || (if (inv.paid) "Paid" else "Unpaid") in statusFilter) &&
                     (typeFilter.isEmpty() || (if (inv.showAmounts) "Invoice" else "Report") in typeFilter) &&
-                    tools.matches(inv.number, catalog.client(inv.clientId)?.name, inv.note, inv.checkNumber)
+                    tools.matches(inv.number, catalog.client(inv.clientId)?.name, inv.note, inv.checkNumber, inv.paymentText)
             },
             descending,
         ) { catalog.client(it)?.name.orEmpty() }
@@ -288,7 +306,7 @@ fun InvoicesScreen() {
                 ) { right ->
                     if (sel.active) sel.tap(invoice.id, right, order) else open = if (open == invoice.id) null else invoice.id
                 }
-                if (open == invoice.id && !sel.active) InvoiceDetails(invoice, catalog, settings.currency, vm, catalogVm) { editingInvoice = it }
+                if (open == invoice.id && !sel.active) InvoiceDetails(invoice, catalog, settings.currency, vm, catalogVm) { editingId = invoice.id }
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
             }
         }
@@ -390,7 +408,7 @@ private fun InvoiceDetails(
     currency: String,
     vm: EntriesViewModel,
     catalogVm: CatalogViewModel,
-    onEdit: (InvoiceEdit) -> Unit,
+    onEdit: () -> Unit,
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as TimewatchApp).container
@@ -399,7 +417,17 @@ private fun InvoiceDetails(
     val payments by remember(invoice.id) { container.invoices.observePayments(invoice.id) }.collectAsStateWithLifecycle(emptyList())
     val now by rememberNow()
     val periods = vm.periods
-    val sheet = remember(entries, now, catalog) { vm.timesheet(entries, now, catalog) }
+    // Weekly overtime depends on the rest of the week's work, on this invoice or not, so that is loaded too.
+    val span = remember(entries, periods) {
+        val days = entries.map { periods.dateOf(it.start) }
+        if (days.isEmpty()) null else periods.dates(periods.weekStart(days.min()), days.max().plus(1, kotlinx.datetime.DateTimeUnit.DAY))
+    }
+    val around by remember(invoice.accountId, span) { span?.let { vm.observeAccount(invoice.accountId, it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()) }
+        .collectAsStateWithLifecycle(emptyList())
+    val sheet = remember(entries, around, now, catalog) {
+        val own = entries.map { it.id }.toSet()
+        vm.timesheet(around.filter { it.id !in own } + entries, now, catalog)
+    }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showPreview by rememberSaveable(invoice.id) { mutableStateOf(false) }
@@ -407,7 +435,9 @@ private fun InvoiceDetails(
     // A new payment (null payment) or one being changed.
     var paying by remember { mutableStateOf<PaymentTarget?>(null) }
     var editNote by remember { mutableStateOf(false) }
-    val report = remember(entries, invoice, catalog, sheet) { invoiceReport(invoice, entries, catalog, sheet) }
+    val current = remember(entries, invoice, catalog, sheet) { invoiceReport(invoice, entries, catalog, sheet) }
+    // The PDF says what the invoice says, even if its entries were edited since.
+    val report = current.copy(totalAmountCents = invoice.timeCents ?: current.totalAmountCents)
     var extras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
     LaunchedEffect(invoice) { extras = container.invoices.extras(invoice, catalog.taxRate(invoice.taxRateId)?.name.orEmpty()) }
     val settings by container.settings.settings.collectAsStateWithLifecycle()
@@ -423,14 +453,7 @@ private fun InvoiceDetails(
                 modifier = Modifier.weight(1f),
             ) { Text("Add payment", maxLines = 1) }
             OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        container.runAction {
-                            val ids = container.invoices.entryIds(invoice.id)
-                            onEdit(InvoiceEdit(invoice, extras, ids))
-                        }
-                    }
-                },
+                onClick = onEdit,
                 shape = MaterialTheme.shapes.small,
                 contentPadding = PaddingValues(horizontal = 12.dp),
             ) {
@@ -438,10 +461,10 @@ private fun InvoiceDetails(
                 Spacer(Modifier.width(4.dp))
                 Text("Edit")
             }
-            IconButton(onClick = { report?.let { ReportExporter.sharePdf(context, it, currency, options, container::showMessage) } }, enabled = report != null) {
+            IconButton(onClick = { ReportExporter.sharePdf(context, report, currency, options, container::showMessage) }) {
                 Icon(Icons.Filled.PictureAsPdf, contentDescription = "Share PDF")
             }
-            IconButton(onClick = { report?.let { ReportExporter.print(context, it, currency, options, container::showMessage) } }, enabled = report != null) {
+            IconButton(onClick = { ReportExporter.print(context, report, currency, options, container::showMessage) }) {
                 Icon(Icons.Filled.Print, contentDescription = "Print invoice")
             }
             IconButton(onClick = { confirmDelete = true }) {
@@ -459,6 +482,16 @@ private fun InvoiceDetails(
             IconButton(onClick = { editNote = true }) {
                 Icon(Icons.Filled.Edit, contentDescription = "Edit note")
             }
+        }
+
+        val entriesNow = current.totalAmountCents
+        if (invoice.showAmounts && !invoice.paid && entries.isNotEmpty() && entriesNow != null && invoice.timeCents != null && entriesNow != invoice.timeCents) {
+            Text(
+                "Its entries now come to ${formatMoney(entriesNow, currency)}, but the invoice says ${formatMoney(invoice.timeCents ?: 0, currency)} for time. Tap Edit to change it.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
         }
 
         // ---- Payments
@@ -516,10 +549,8 @@ private fun InvoiceDetails(
         }
 
         // ---- PDF, then entries; both folded until opened.
-        if (report != null) {
-            FoldHeading("PDF preview", showPreview) { showPreview = !showPreview }
-            if (showPreview) Box(Modifier.padding(12.dp)) { PdfPreview(report, currency, options) }
-        }
+        FoldHeading("PDF preview", showPreview) { showPreview = !showPreview }
+        if (showPreview) Box(Modifier.padding(12.dp)) { PdfPreview(report, currency, options) }
         FoldHeading("Entries · ${entries.size}", showEntries) { showEntries = !showEntries }
         if (showEntries) {
             if (entries.isEmpty()) {
@@ -600,18 +631,25 @@ private fun FoldHeading(title: String, open: Boolean, onToggle: () -> Unit) {
     }
 }
 
-/** The invoice as a report (for the PDF): its entries over its period. */
-private fun invoiceReport(invoice: Invoice, entries: List<TimeEntry>, catalog: Catalog, sheet: com.timewatch.shared.pay.Timesheet): TimeReport? {
+/** Keeps the entries picked on the calendar when the screen turns. */
+private val InvoiceRequestSaver = androidx.compose.runtime.saveable.listSaver<com.timewatch.app.InvoiceRequest?, String>(
+    save = { r -> if (r == null) emptyList() else listOf(r.clientId.orEmpty(), r.from.toString(), r.to.toString()) + r.entryIds },
+    restore = { l -> if (l.isEmpty()) null else com.timewatch.app.InvoiceRequest(l.drop(3), l[0].ifEmpty { null }, LocalDate.parse(l[1]), LocalDate.parse(l[2])) },
+)
+
+/** The invoice as a report (for the PDF): its entries, each in full, over its period. [sheet] may hold other work too. */
+private fun invoiceReport(invoice: Invoice, entries: List<TimeEntry>, catalog: Catalog, sheet: com.timewatch.shared.pay.Timesheet): TimeReport {
+    val ids = entries.map { it.id }.toSet()
     if (entries.isEmpty()) {
         // Line items only.
         val day = invoice.periodFrom ?: invoice.issuedOn
-        return ReportBuilder.build(sheet, day, invoice.periodTo ?: day, catalog, catalog.client(invoice.clientId)?.name).copy(invoiceNumber = invoice.number)
+        return ReportBuilder.build(sheet, day, invoice.periodTo ?: day, catalog, catalog.client(invoice.clientId)?.name, wholeEntries = true) { it.id in ids }.copy(invoiceNumber = invoice.number)
     }
-    // Ends too, so work past midnight on the last day is included.
-    val dates = entries.flatMap { listOfNotNull(sheet.periods.dateOf(it.start), it.end?.let(sheet.periods::dateOf)) }
+    // Dates may have been edited since, so the period widens to hold them all.
+    val dates = entries.map { sheet.periods.dateOf(it.start) }
     val from = minOf(invoice.periodFrom ?: dates.min(), dates.min())
     val to = maxOf(invoice.periodTo ?: dates.max(), dates.max())
-    return ReportBuilder.build(sheet, from, to, catalog, catalog.client(invoice.clientId)?.name).copy(invoiceNumber = invoice.number)
+    return ReportBuilder.build(sheet, from, to, catalog, catalog.client(invoice.clientId)?.name, wholeEntries = true) { it.id in ids }.copy(invoiceNumber = invoice.number)
 }
 
 /**

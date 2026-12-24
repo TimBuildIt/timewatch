@@ -104,6 +104,21 @@ private const val ALL = "all"
 /** An invoice opened for editing in [InvoiceBuilder]: its line items and entries as saved. */
 data class InvoiceEdit(val invoice: com.timewatch.shared.model.Invoice, val extras: com.timewatch.shared.model.InvoiceExtras, val entryIds: List<String>)
 
+/** Keeps the typed line items, tax and discount when the screen turns or Android closes the app. */
+private val InvoiceExtrasSaver = androidx.compose.runtime.saveable.listSaver<com.timewatch.shared.model.InvoiceExtras, String>(
+    save = { e ->
+        listOf(e.taxRateId.orEmpty(), e.taxName, e.taxPercentThousandths?.toString().orEmpty(), e.taxOnTime.toString(), e.timeCents.toString(), e.adjustCents.toString()) +
+            e.items.flatMap { listOf(it.description, it.quantityThousandths.toString(), it.unitCents.toString(), it.markupThousandths.toString(), it.taxable.toString()) }
+    },
+    restore = { l ->
+        com.timewatch.shared.model.InvoiceExtras(
+            items = l.drop(6).chunked(5).map { com.timewatch.shared.model.InvoiceItem(it[0], it[1].toLong(), it[2].toLong(), it[3].toLong(), it[4].toBoolean()) },
+            taxRateId = l[0].ifEmpty { null }, taxName = l[1], taxPercentThousandths = l[2].toLongOrNull(), taxOnTime = l[3].toBoolean(),
+            timeCents = l[4].toLong(), adjustCents = l[5].toLong(),
+        )
+    },
+)
+
 /**
  * Make a new invoice: pick a period, client and status, preview it, then save it to the history.
  * With [edit], changes that invoice instead: it starts with the invoice's own entries, items and settings.
@@ -158,42 +173,52 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
     var showNotes by rememberSaveable { mutableStateOf(editing?.showNotes ?: true) }
     var groupBy by rememberSaveable { mutableStateOf(editing?.groupBy ?: com.timewatch.shared.report.ReportGrouping.None) }
     var pickRange by remember { mutableStateOf(false) }
-    var draftExtras by remember { mutableStateOf(edit?.extras ?: com.timewatch.shared.model.InvoiceExtras()) }
+    var draftExtras by rememberSaveable(stateSaver = InvoiceExtrasSaver) { mutableStateOf(edit?.extras ?: com.timewatch.shared.model.InvoiceExtras()) }
     var editingEntry by remember { mutableStateOf<com.timewatch.shared.model.TimeEntry?>(null) }
     var showSettings by remember { mutableStateOf(false) }
 
-    // Custom loads from the start of the week so weekly overtime is counted correctly.
-    val range = remember(period, customFrom, customTo, periods) {
-        if (period == ReportPeriod.Custom) periods.dates(periods.weekStart(customFrom), customTo.plus(1, DateTimeUnit.DAY)) else ALL_TIME
+    // Custom loads from the start of the week so weekly overtime is counted correctly. Picked entries (or an
+    // invoice's own) are found whatever their dates, which may have been changed since.
+    val range = remember(period, customFrom, customTo, periods, onlyIds == null) {
+        if (period == ReportPeriod.Custom && onlyIds == null) periods.dates(periods.weekStart(customFrom), customTo.plus(1, DateTimeUnit.DAY)) else ALL_TIME
     }
-    val entries by remember(range, editing) { if (editing != null) vm.observeAccount(editing.accountId, range) else vm.observeWorking(range) }.collectAsStateWithLifecycle(emptyList())
+    // Null until loaded: nothing can be saved before that.
+    val loaded by remember(range, editing) { if (editing != null) vm.observeAccount(editing.accountId, range) else vm.observeWorking(range) }
+        .collectAsStateWithLifecycle<List<com.timewatch.shared.model.TimeEntry>?>(null)
+    val entries = loaded.orEmpty()
     val clientName = catalog.client(clientId)?.name
     val matches = { e: com.timewatch.shared.model.TimeEntry ->
-        (onlyIds == null || e.id in onlyIds.orEmpty()) &&
-        (clientId == null || e.work.clientId == clientId) &&
+        // Running entries aren't finished, so neither they nor their pay go on an invoice.
+        e.end != null &&
+            (onlyIds == null || e.id in onlyIds.orEmpty()) &&
+            (clientId == null || e.work.clientId == clientId) &&
             (projectId == null || e.work.projectId == projectId) &&
             (taskId == null || e.work.taskId == taskId) &&
             (status == ALL || e.billingStatus.name == status)
     }
-    // "All": from the first to the last matching entry.
-    val (from, to) = if (period == ReportPeriod.Custom) customFrom to customTo else {
-        val dates = entries.filter(matches).flatMap { listOfNotNull(periods.dateOf(it.start), it.end?.let(periods::dateOf)) }
-        (dates.minOrNull() ?: today) to (dates.maxOrNull() ?: today)
+    // "All": from the first to the last matching entry. Custom widens to hold every picked entry.
+    val dates = entries.filter(matches).map { periods.dateOf(it.start) }
+    val (from, to) = when {
+        period != ReportPeriod.Custom -> (dates.minOrNull() ?: today) to (dates.maxOrNull() ?: today)
+        onlyIds == null || dates.isEmpty() -> customFrom to customTo
+        else -> minOf(customFrom, dates.min()) to maxOf(customTo, dates.max())
     }
     val sheet = remember(entries, now, catalog) { vm.timesheet(entries, now, catalog) }
-    val report = remember(sheet, from, to, clientId, projectId, taskId, status, periods, number, onlyIds) {
-        ReportBuilder.build(sheet, from, to, catalog, clientName, matches).copy(invoiceNumber = number.trim().ifEmpty { null })
+    val worked = remember(sheet, from, to, clientId, projectId, taskId, status, periods, number, onlyIds) {
+        ReportBuilder.build(sheet, from, to, catalog, clientName, wholeEntries = true, filter = matches).copy(invoiceNumber = number.trim().ifEmpty { null })
     }
-    // Running entries aren't finished, so they never go on an invoice.
-    val invoiceIds = report.rows.filter { it.end != null }.map { it.entryId }
+    val invoiceIds = worked.rows.map { it.entryId }
     // What the time comes to. An invoice being edited keeps the amount it was saved with while its
     // entries stay the same (imported invoices often have entries without rates); changing the
-    // entries works it out again.
+    // entries works it out again, and so does asking for it (the entries themselves may have been edited).
     val savedIds = remember(edit) { edit?.entryIds?.toSet() }
-    val timeCents = if (edit != null && invoiceIds.toSet() == savedIds) edit.extras.timeCents.takeIf { editing?.totalCents != null } else report.totalAmountCents
+    var recalculate by rememberSaveable { mutableStateOf(false) }
+    val sameEntries = edit != null && invoiceIds.toSet() == savedIds
+    val timeCents = if (sameEntries && !recalculate) editing?.timeCents else worked.totalAmountCents
+    val report = worked.copy(totalAmountCents = timeCents)
     // The line items and tax, with this time (taxed when the tax applies to time).
     val extras = draftExtras.copy(timeCents = timeCents ?: 0)
-    val options = settings.exportOptions(context, showAmounts, showNotes, extras, catalog.client(clientId)?.contact ?: com.timewatch.shared.model.ContactInfo(), groupBy = groupBy)
+    val options = settings.exportOptions(context, showAmounts, showNotes, extras, catalog.client(clientId)?.contact ?: com.timewatch.shared.model.ContactInfo(), issuedOn, groupBy)
     val canExport = report.rows.isNotEmpty() || extras.items.isNotEmpty()
     fun create() {
         scope.launch {
@@ -299,6 +324,16 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
             }
         }
         item { SummaryCard(report, timeCents, from, to, settings.currency, extras) }
+        val nowCents = worked.totalAmountCents
+        if (sameEntries && !recalculate && nowCents != null && nowCents != timeCents) item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "The entries now come to ${formatMoney(nowCents, settings.currency)}. The invoice keeps ${timeCents?.let { formatMoney(it, settings.currency) } ?: "no amount"} for time.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { recalculate = true }) { Text("Use ${formatMoney(nowCents, settings.currency)}") }
+            }
+        }
         item { InvoiceItemsCard(extras, timeCents ?: 0, catalog, catalogVm, settings.currency) { draftExtras = it } }
         item {
             Column {
@@ -314,7 +349,7 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 )
                 if (showAmounts) {
-                    TaxPicker(extras, catalog, catalogVm) { draftExtras = it }
+                    TaxPicker(extras, catalog, catalogVm, accountId) { draftExtras = it }
                     if (extras.taxPercentThousandths != null) OptionRow("Tax applies to time", extras.taxOnTime) { draftExtras = draftExtras.copy(taxOnTime = it) }
                 }
             }
@@ -367,7 +402,7 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
                 )
                 Button(
                     onClick = { if (settings.confirmInvoice && editing == null) confirmCreate = true else create() },
-                    enabled = (invoiceIds.isNotEmpty() || extras.items.isNotEmpty()) && number.isNotBlank(),
+                    enabled = loaded != null && (invoiceIds.isNotEmpty() || extras.items.isNotEmpty()) && number.isNotBlank(),
                     shape = MaterialTheme.shapes.small,
                     colors = ButtonDefaults.buttonColors(containerColor = BillingStatus.Invoiced.color(), contentColor = Color.Black),
                     modifier = Modifier.height(56.dp),

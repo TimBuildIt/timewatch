@@ -38,7 +38,12 @@ data class Invoice(
     val adjustCents: Long = 0,
     /** What its payments add up to. */
     val paidCents: Long = 0,
+    /** Its payments' check numbers and notes, for searching. */
+    val paymentText: String = "",
 ) {
+    /** The time part of the total, as saved. Null when the invoice has no total. */
+    val timeCents: Long? get() = totalCents?.let { it - itemsCents - taxCents - adjustCents }
+
     /** What is still owed; 0 or less once paid in full. */
     val dueCents: Long get() = (totalCents ?: 0) - paidCents
 
@@ -52,11 +57,15 @@ data class Invoice(
 /** Next invoice number after [existing], e.g. INV-0007 → INV-0008. Keeps the prefix and width of the highest number. */
 fun nextInvoiceNumber(existing: Collection<String>): String {
     val pattern = Regex("^(.*?)(\\d+)$")
-    val best = existing.mapNotNull { n -> pattern.find(n.trim())?.let { Triple(it.groupValues[1], it.groupValues[2], it.groupValues[2].toLong()) } }
-        .maxByOrNull { it.third }
+    val best = existing.mapNotNull { n -> pattern.find(n.trim())?.let { it.groupValues[1] to it.groupValues[2] } }
+        // Compared as text (longer is bigger), so a number too long for a Long still works.
+        .maxWithOrNull(compareBy({ it.second.trimStart('0').length }, { it.second.trimStart('0') }))
         ?: return "INV-0001"
-    val (prefix, digits, value) = best
-    return prefix + (value + 1).toString().padStart(digits.length, '0')
+    val (prefix, digits) = best
+    // Add one: the trailing nines turn over to zeros.
+    val kept = digits.trimEnd('9')
+    val zeros = "0".repeat(digits.length - kept.length)
+    return prefix + (if (kept.isEmpty()) "1" else kept.dropLast(1) + (kept.last() + 1)) + zeros
 }
 
 /** A payment toward an invoice. */

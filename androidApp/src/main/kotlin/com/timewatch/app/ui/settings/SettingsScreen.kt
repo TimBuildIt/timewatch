@@ -80,6 +80,7 @@ import com.timewatch.app.ui.theme.dynamicColorAvailable
 import com.timewatch.shared.time.DaySplit
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.toLocalDateTime
 import java.time.format.TextStyle
 import java.util.Locale
 
@@ -293,8 +294,10 @@ private fun BackupPage(container: AppContainer) {
         Text("• ${k.app}: ${k.file}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     HorizontalDivider()
+    SafetyCopies(container)
+    HorizontalDivider()
     Section("Wipe database")
-    Hint("Erases every record, client, project, rate and invoice on this phone. A copy is kept inside the app just in case. Settings stay.")
+    Hint("Erases every record, client, project, rate and invoice on this phone. A copy is kept under Safety copies just in case. Settings stay.")
     Button(
         onClick = { wipeStep = 1 },
         shape = MaterialTheme.shapes.small,
@@ -401,13 +404,56 @@ private fun BackupPage(container: AppContainer) {
         AlertDialog(
             onDismissRequest = { pendingImport = null },
             title = { Text("Replace all data?") },
-            text = { Text("Everything on this phone will be replaced by the backup. A copy of the current data is kept inside the app. The app will restart.") },
+            text = { Text("Everything on this phone will be replaced by the backup. A copy of the current data is kept under Safety copies. The app will restart.") },
             confirmButton = {
                 com.timewatch.app.ui.components.DialogButtonRow(
                     onDelete = { pendingImport = null; scope.launch { container.runAction { container.backup.importFrom(uri) } } },
                     deleteLabel = "Replace",
                 ) { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } }
             },
+        )
+    }
+}
+
+/** The copies made before each import, restore and wipe: tap one to go back to it. */
+@Composable
+private fun SafetyCopies(container: AppContainer) {
+    val scope = rememberCoroutineScope()
+    var version by remember { mutableStateOf(0) }
+    val copies by androidx.compose.runtime.produceState(emptyList<com.timewatch.app.SafetyCopy>(), version) { value = container.backup.safetyCopies() }
+    var restoring by remember { mutableStateOf<com.timewatch.app.SafetyCopy?>(null) }
+    var deleting by remember { mutableStateOf<com.timewatch.app.SafetyCopy?>(null) }
+    fun whenSaved(c: com.timewatch.app.SafetyCopy) = c.savedAt.toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault()).let { "${com.timewatch.app.ui.Fmt.date(it.date)}, ${com.timewatch.app.ui.Fmt.time(it.time)}" }
+    Section("Safety copies")
+    Hint("Made by itself before an import, restore or wipe. The newest ${com.timewatch.app.MAX_COPIES} are kept. They are inside the app, so uninstalling it removes them.")
+    if (copies.isEmpty()) Text("None yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    copies.forEach { c ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                Text(whenSaved(c))
+                Hint("${c.reason} · ${maxOf(1, c.bytes / 1024)} KB")
+            }
+            TextButton(onClick = { restoring = c }) { Text("Restore") }
+            androidx.compose.material3.IconButton(onClick = { deleting = c }) {
+                Icon(Icons.Filled.DeleteForever, contentDescription = "Delete this copy", tint = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+    restoring?.let { c ->
+        com.timewatch.app.ui.components.ConfirmDeleteDialog(
+            title = "Restore this copy?",
+            text = "Everything on this phone goes back to how it was on ${whenSaved(c)}. A copy of the current data is kept first. The app will restart.",
+            deleteLabel = "Restore",
+            onConfirm = { restoring = null; scope.launch { container.runAction { container.backup.restore(c) } } },
+            onDismiss = { restoring = null },
+        )
+    }
+    deleting?.let { c ->
+        com.timewatch.app.ui.components.ConfirmDeleteDialog(
+            title = "Delete this copy?",
+            text = "The copy from ${whenSaved(c)} is erased and can't be brought back. Your current data isn't touched.",
+            onConfirm = { deleting = null; scope.launch { container.runAction { container.backup.deleteCopy(c) }; version++ } },
+            onDismiss = { deleting = null },
         )
     }
 }

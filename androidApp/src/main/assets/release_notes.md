@@ -1,3 +1,15 @@
+## 1.1.1
+- Invoices: a running timer no longer adds its pay to a new invoice, and an entry that runs past midnight is billed in full
+- Invoices: the PDF always shows the invoice's own total. If its entries were edited since, the opened invoice says so and Edit offers the new amount. Weekly overtime no longer drops off a saved invoice's PDF, and the PDF made while editing prints the invoice date
+- Invoices: typed line items, tax and discount stay when the phone is turned. Search also finds payment check numbers and notes. A tax rate added while editing goes to that invoice's company
+- Timer: you can punch in when there are entries planned for later, reopening the app from recent apps never stops a running timer, and punching out on a break works after the start time was changed
+- Timer: an entry marked paid while it runs gets its full pay when it stops. A company can't be hidden while its timer runs
+- Just after midnight, "Stopped at" 11 PM means last night
+- Combining or converting clients, projects and tasks keeps their default rates and archived state. Home no longer offers a deleted or combined client for new time
+- Statistics takes invoice discounts into account, and the Clients tab counts part payments as paid
+- Settings › Backup & restore lists the safety copies made before an import, restore or wipe, and can restore them. The newest 10 are kept
+- Fixed: Wipe database failed when a project or task had its own rate; a new rate could be missing from the list; Save is greyed out for a blank name or an entry that ends before it starts
+
 ## 1.1.0
 - Invoices can be edited: tap Edit on an opened invoice to change its entries, line items, tax, note, date or number
 - Discount: a Discount % box and the Invoice total box update each other, so you can take a percentage off or type a round total. The PDF shows it as a discount line

@@ -158,7 +158,8 @@ data class Catalog(
 
     /** The default rate for this work: the task's if it has one, else the project's, else the client's. */
     fun defaultRateFor(clientId: String?, projectId: String?, taskId: String?): String? =
-        task(taskId)?.defaultRateId ?: project(projectId)?.defaultRateId ?: client(clientId)?.defaultRateId
+        listOf(task(taskId)?.defaultRateId, project(projectId)?.defaultRateId, client(clientId)?.defaultRateId)
+            .firstOrNull { it != null && rate(it)?.deleted != true }
     val activeMileageRates: List<MileageRate> by lazy { mileageRates.filterNot { it.deleted }.sortedBy { it.millsPerMile } }
 
     fun client(id: String?): Client? = id?.let(clientsById::get)
@@ -174,6 +175,27 @@ data class Catalog(
     /** Active tasks of [projectId], plus tasks from before tasks belonged to projects. */
     fun tasksFor(projectId: String?): List<Task> =
         activeTasks.filter { it.projectId == null || it.projectId == projectId }
+
+    /**
+     * [work] without a client, project or task that has been deleted (or combined into another) since it was
+     * chosen, so new time never goes to something that is gone.
+     */
+    fun withoutDeleted(work: WorkSelection): WorkSelection {
+        val clientGone = client(work.clientId)?.deleted == true
+        val projectGone = clientGone || project(work.projectId)?.deleted == true
+        val taskGone = projectGone || task(work.taskId)?.deleted == true
+        if (!taskGone) return work
+        val kept = work.copy(
+            clientId = work.clientId.takeIf { !clientGone },
+            projectId = work.projectId.takeIf { !projectGone },
+            taskId = null,
+        )
+        // A rate that belonged to what is gone goes with it.
+        val rateGone = rate(work.rateId)?.let {
+            (clientGone && it.clientId != null) || (projectGone && it.projectId != null) || it.taskId != null
+        } == true
+        return if (rateGone) kept.copy(rateId = defaultRateFor(kept.clientId, kept.projectId, null)) else kept
+    }
 
     /** "Acme · Kitchen remodel · Framing" — only the parts that are set. */
     fun describe(selection: WorkSelection): String =

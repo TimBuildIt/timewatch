@@ -6,10 +6,10 @@ wipeAll {
     DELETE FROM invoice_item;
     DELETE FROM invoice_payment;
     DELETE FROM invoice;
+    UPDATE rate SET client_id = NULL, project_id = NULL, task_id = NULL;
     DELETE FROM task;
     DELETE FROM project;
     UPDATE client SET default_rate_id = NULL;
-    UPDATE rate SET client_id = NULL;
     DELETE FROM client;
     DELETE FROM rate;
     DELETE FROM mileage_rate;

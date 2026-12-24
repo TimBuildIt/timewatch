@@ -69,8 +69,16 @@ fun CompaniesSection(container: AppContainer) {
                     val visibleCount = companies.count { it.id !in settings.hiddenAccounts }
                     when {
                         !v && visibleCount <= 1 -> container.showMessage("At least one company must stay visible.")
-                        else -> container.settings.update { s ->
-                            s.copy(hiddenAccounts = if (v) s.hiddenAccounts - company.id else s.hiddenAccounts + company.id)
+                        else -> scope.launch {
+                            container.runAction {
+                                // Hidden, its timer could no longer be seen or stopped on Home.
+                                if (!v && container.timeEntries.running(company.id) != null) {
+                                    throw com.timewatch.shared.data.TimeTrackingException("Stop ${company.displayName}'s timer first.")
+                                }
+                                container.settings.update { s ->
+                                    s.copy(hiddenAccounts = if (v) s.hiddenAccounts - company.id else s.hiddenAccounts + company.id)
+                                }
+                            }
                         }
                     }
                 })

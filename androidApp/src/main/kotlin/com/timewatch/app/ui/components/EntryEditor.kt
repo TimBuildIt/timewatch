@@ -111,6 +111,12 @@ fun EntryEditor(
     var invoiceNumber by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(existing?.invoiceId) { invoiceNumber = existing?.invoiceId?.let { vm.invoice(it)?.number } }
     val locked = existing != null && existing.billingStatus != BillingStatus.Unbilled
+    // The same rules the save checks: ends after it starts, and the break fits in it.
+    val timesValid = run {
+        val from = start.toInstant(timeZone)
+        val to = end?.toInstant(timeZone)
+        if (to == null) from <= now else to >= from && to - from >= breakMinutes.minutes
+    }
     fun save(allowOverlap: Boolean) = vm.save(
         accountId, existing?.id, start.toInstant(timeZone), end?.toInstant(timeZone), note, work, breakMinutes,
         Mileage(mileageTenths ?: 0, mileageRateId), allowOverlap, onOverlap = { overlapWith = it }, onSaved = onClose,
@@ -148,6 +154,16 @@ fun EntryEditor(
                             color = if (span < breakMinutes.minutes) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                         )
                     }
+                }
+                if (!timesValid) {
+                    Text(
+                        when {
+                            currentEnd == null -> "It can't start in the future."
+                            currentEnd.toInstant(timeZone) < start.toInstant(timeZone) -> "The end is before the start."
+                            else -> "The break is longer than the entry."
+                        },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                     OutlinedTextField(
@@ -207,7 +223,7 @@ fun EntryEditor(
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text("Cancel") }
-                TextButton(enabled = mileageTenths != null, onClick = { if (locked) confirmLocked = true else save(false) }) { Text("Save") }
+                TextButton(enabled = mileageTenths != null && timesValid, onClick = { if (locked) confirmLocked = true else save(false) }) { Text("Save") }
             }
         },
     )

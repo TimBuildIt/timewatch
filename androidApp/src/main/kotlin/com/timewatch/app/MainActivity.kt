@@ -54,7 +54,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as TimewatchApp).container
-        handleIntent(intent)
+        // Reopened by Android (from recent apps, or after turning the screen) it gets the intent it was first started
+        // with again: an old Stop & edit must not stop a timer started since.
+        val replayed = savedInstanceState != null || intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (!replayed) handleIntent(intent)
         // The running-timer notification needs this on Android 13+. Asked once; the setting can turn it off.
         if (Build.VERSION.SDK_INT >= 33 && container.settings.settings.value.timerNotification &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

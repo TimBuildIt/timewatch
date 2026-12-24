@@ -41,8 +41,11 @@ class InvoiceRepository(
             db.invoiceQueries.selectAll(accountId).asFlow().mapToList(ioContext),
             db.invoicePaymentQueries.selectForAccount(accountId).asFlow().mapToList(ioContext),
         ) { rows, payments ->
-            val paid = payments.groupBy { it.invoice_id }.mapValues { (_, l) -> l.sumOf { it.amount_cents } }
-            rows.map { it.toModel(paid[it.id] ?: 0) }
+            val byInvoice = payments.groupBy { it.invoice_id }
+            rows.map { row ->
+                val list = byInvoice[row.id].orEmpty()
+                row.toModel(list.sumOf { it.amount_cents }).copy(paymentText = list.joinToString(" ") { "${it.check_number} ${it.note}" })
+            }
         }
 
     /** Entries on [invoiceId], oldest first, with their breaks. Updates live. */

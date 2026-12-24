@@ -101,7 +101,7 @@ class TimetrackerImporter(
 
             // ---- Rates, by amount
             val rateIds = db.rateQueries.selectAll(accountId).executeAsList()
-                .filter { it.deleted_at == null && it.client_id == null }.groupBy { it.hourly_cents }.mapValues { it.value.first().id }.toMutableMap()
+                .filter { it.deleted_at == null && it.client_id == null && it.project_id == null && it.task_id == null }.groupBy { it.hourly_cents }.mapValues { it.value.first().id }.toMutableMap()
             fun rateId(hourly: Double): String? {
                 val cents = (hourly * 100).roundToLong().takeIf { it > 0 } ?: return null
                 return rateIds.getOrPut(cents) {
@@ -117,7 +117,9 @@ class TimetrackerImporter(
                 val clean = name.trim().ifEmpty { return null }
                 return projectIds.getOrPut(clientId to clean.lowercase()) {
                     newId().also {
-                        db.projectQueries.insert(it, accountId, clientId, clean, hourly?.let(::rateId), now, now)
+                        val rate = hourly?.let(::rateId)
+                        db.projectQueries.insert(it, accountId, clientId, clean, rate, now, now)
+                        if (rate != null) db.projectQueries.setRate("List", rate, rate, now, it)
                         projectsAdded++
                     }
                 }

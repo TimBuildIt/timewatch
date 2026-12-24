@@ -661,7 +661,7 @@ private fun ClientDialog(id: String, catalog: Catalog, currency: String, vm: Cat
         onDelete = { vm.deleteClient(id) },
         deleteWarning = "\"${client.name}\", its projects and their tasks will be removed from the lists. Existing time entries keep them.",
         onClose = onClose,
-        canSave = rate.valid,
+        canSave = rate.valid && name.isNotBlank(),
     ) {
         OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         rate.Content(catalog.activeRates, currency, fallback = null)
@@ -699,7 +699,7 @@ private fun ProjectDialog(id: String, catalog: Catalog, currency: String, vm: Ca
         onDelete = { vm.deleteProject(id) },
         deleteWarning = "\"${project.name}\" and its tasks will be removed from the lists. Existing time entries keep them.",
         onClose = onClose,
-        canSave = rate.valid,
+        canSave = rate.valid && name.isNotBlank(),
     ) {
         OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         PickerField(
@@ -737,7 +737,7 @@ private fun TaskDialog(id: String, catalog: Catalog, currency: String, vm: Catal
         onDelete = { vm.deleteTask(id) },
         deleteWarning = "\"${task.name}\" will be removed from the lists. Existing time entries keep it.",
         onClose = onClose,
-        canSave = rate.valid,
+        canSave = rate.valid && name.isNotBlank(),
     ) {
         OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         PickerField(

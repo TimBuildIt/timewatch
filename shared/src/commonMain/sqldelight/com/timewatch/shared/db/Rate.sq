@@ -49,6 +49,10 @@ UPDATE rate SET deleted_at = :deletedAt, updated_at = :deletedAt, pending_sync =
 moveToClient:
 UPDATE rate SET client_id = :clientId, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
 
+-- Hands an item's own rate to the item that replaces it (combining and converting).
+moveOwner:
+UPDATE rate SET client_id = :clientId, project_id = :projectId, task_id = :taskId, updated_at = :updatedAt, pending_sync = 1 WHERE id = :id;
+
 insertOwned:
 INSERT INTO rate (id, account_id, client_id, project_id, task_id, name, hourly_cents, overtime_daily_minutes, overtime_weekly_minutes,
     overtime_percent, created_at, updated_at, deleted_at, pending_sync)

@@ -171,13 +171,43 @@ object ReportBuilder {
         to: LocalDate,
         catalog: Catalog,
         clientName: String? = null,
+        /**
+         * For invoices: an entry belongs to the day it starts and counts in full, even when it runs past [to],
+         * because the whole entry is marked invoiced. False counts only the time worked inside the range.
+         */
+        wholeEntries: Boolean = false,
         filter: (TimeEntry) -> Boolean = { true },
     ): TimeReport {
+        if (wholeEntries) return buildWhole(timesheet, from, to, catalog, clientName, filter)
         val toExclusive = to.plus(1, DateTimeUnit.DAY)
+        val rows = timesheet.entries(from, toExclusive, filter).map { row(it, timesheet, catalog, from, to, from, toExclusive) }
+        val daily = timesheet.daily(filter)
+        return report(
+            from, to, clientName, rows, daily,
+            timesheet.worked(from, toExclusive, filter), timesheet.overtime(from, toExclusive, filter), timesheet.amount(from, toExclusive, filter),
+        )
+    }
+
+    private fun buildWhole(
+        timesheet: Timesheet, from: LocalDate, to: LocalDate, catalog: Catalog, clientName: String?, filter: (TimeEntry) -> Boolean,
+    ): TimeReport {
+        val rows = timesheet.pieces.map { it.entry }.distinctBy { it.id }
+            .filter { timesheet.periods.dateOf(it.start) in from..to && filter(it) }
+            .map { row(it, timesheet, catalog, from, to, null, null) }
+        return report(
+            from, to, clientName, rows, rows.groupBy { it.date }.mapValues { (_, l) -> l.fold(Duration.ZERO) { t, r -> t + r.worked } },
+            rows.fold(Duration.ZERO) { t, r -> t + r.worked }, rows.fold(Duration.ZERO) { t, r -> t + r.overtime },
+            rows.mapNotNull { it.amountCents }.takeIf { it.isNotEmpty() }?.sum(),
+        )
+    }
+
+    /** One entry's line, counting its work in [countFrom, countTo) (null: all of it). */
+    private fun row(
+        entry: TimeEntry, timesheet: Timesheet, catalog: Catalog, from: LocalDate, to: LocalDate, countFrom: LocalDate?, countTo: LocalDate?,
+    ): ReportRow {
         val tz = timesheet.periods.timeZone
         val now = timesheet.now
-        val rows = timesheet.entries(from, toExclusive, filter).map { entry ->
-            ReportRow(
+        return ReportRow(
                 entryId = entry.id,
                 date = timesheet.periods.dateOf(entry.start).coerceIn(from, to),
                 start = entry.start.toLocalDateTime(tz),
@@ -186,25 +216,29 @@ object ReportBuilder {
                 project = catalog.project(entry.work.projectId)?.name.orEmpty(),
                 task = catalog.task(entry.work.taskId)?.name.orEmpty(),
                 breaks = entry.paused(now),
-                worked = timesheet.entryWorked(entry.id, from, toExclusive),
-                overtime = timesheet.entryOvertime(entry.id, from, toExclusive),
+                worked = timesheet.entryWorked(entry.id, countFrom, countTo),
+                overtime = timesheet.entryOvertime(entry.id, countFrom, countTo),
                 hourlyRateCents = entry.hourlyRateCents,
-                amountCents = timesheet.entryAmount(entry.id, from, toExclusive),
+                amountCents = timesheet.entryAmount(entry.id, countFrom, countTo),
                 note = entry.note,
                 billingStatus = entry.billingStatus,
                 mileageTenths = entry.mileageTenths,
             )
-        }
-        val daily = timesheet.daily(filter)
+    }
+
+    private fun report(
+        from: LocalDate, to: LocalDate, clientName: String?, rows: List<ReportRow>, daily: Map<LocalDate, Duration>,
+        total: Duration, overtime: Duration, amountCents: Long?,
+    ): TimeReport {
         val days = generateSequence(from) { it.plus(1, DateTimeUnit.DAY) }
             .takeWhile { it <= to }
             .map { DayTotal(it, daily[it] ?: Duration.ZERO) }
             .toList()
         return TimeReport(
             from, to, clientName, rows, days,
-            total = timesheet.worked(from, toExclusive, filter),
-            overtime = timesheet.overtime(from, toExclusive, filter),
-            totalAmountCents = timesheet.amount(from, toExclusive, filter),
+            total = total,
+            overtime = overtime,
+            totalAmountCents = amountCents,
         )
     }
 }

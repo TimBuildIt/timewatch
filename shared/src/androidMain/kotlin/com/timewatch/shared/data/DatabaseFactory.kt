@@ -71,6 +71,8 @@ class LocalDatabase(private val context: Context, val name: String = "timewatch.
                 if (version > TimewatchDatabase.Schema.version) {
                     throw TimeTrackingException("That backup is from a newer version of Timewatch. Update the app first.")
                 }
+                val intact = it.rawQuery("PRAGMA quick_check", null).use { c -> c.moveToFirst() && c.getString(0) == "ok" }
+                if (!intact) throw TimeTrackingException("That backup is damaged, so it wasn't used.")
                 if (version < 1) throw TimeTrackingException("That backup has no version information.")
             }
         }

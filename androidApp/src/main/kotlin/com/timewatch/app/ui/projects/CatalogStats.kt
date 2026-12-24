@@ -87,8 +87,10 @@ data class ItemStats(
                 val onInvoice = list.filter { it.invoiceId != null && it.invoiceId in invoices }
                 val loose = list - onInvoice.toSet()
                 fun invoiceTotal(inv: Invoice) = inv.totalCents ?: onInvoice.filter { it.invoiceId == inv.id }.sumOf(::amount)
-                paid = linked.filter { it.paid }.sumOf(::invoiceTotal) + loose.filter { it.billingStatus == BillingStatus.Paid }.sumOf(::amount)
-                unpaid = linked.filter { !it.paid }.sumOf(::invoiceTotal) + loose.filter { it.billingStatus != BillingStatus.Paid }.sumOf(::amount)
+                // What has been paid toward an invoice counts as paid, even while some is still owed.
+                fun partPaid(inv: Invoice) = minOf(inv.paidCents, invoiceTotal(inv)).coerceAtLeast(0)
+                paid = linked.sumOf { if (it.paid) invoiceTotal(it) else partPaid(it) } + loose.filter { it.billingStatus == BillingStatus.Paid }.sumOf(::amount)
+                unpaid = linked.filter { !it.paid }.sumOf { invoiceTotal(it) - partPaid(it) } + loose.filter { it.billingStatus != BillingStatus.Paid }.sumOf(::amount)
             } else {
                 paid = list.filter { it.billingStatus == BillingStatus.Paid }.sumOf(::amount)
                 unpaid = list.filter { it.billingStatus != BillingStatus.Paid }.sumOf(::amount)

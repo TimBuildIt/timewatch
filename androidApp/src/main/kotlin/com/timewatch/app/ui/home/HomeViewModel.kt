@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -143,14 +144,17 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                     list.sortedByDescending { it.start }.map { EntryItem.of(it, sheet) },
                 )
             }.sortedWith(compareBy<ClientGroup> { it.clientId == null }.thenBy { catalog.client(it.clientId)?.name?.lowercase() }),
-            work = running?.work ?: saved,
+            work = running?.work ?: catalog.withoutDeleted(saved),
         )
     }
 
-    fun punchIn() = act { repo.punchIn(accountId, work = savedWork.value) }
+    /** What new time goes to: the last choice, without anything deleted or combined away since. */
+    private suspend fun usable(work: WorkSelection): WorkSelection = container.catalog.observe(accountId).first().withoutDeleted(work)
+
+    fun punchIn() = act { repo.punchIn(accountId, work = usable(savedWork.value)) }
 
     /** "Started at": punch in at an earlier time today. */
-    fun punchInAt(time: LocalTime) = act { repo.punchIn(accountId, todayAt(time), savedWork.value) }
+    fun punchInAt(time: LocalTime) = act { repo.punchIn(accountId, todayAt(time), usable(savedWork.value)) }
 
     /** Change the selectors. Applies to the running entry, and is remembered for the next punch-in. */
     fun setWork(work: WorkSelection) {
@@ -164,8 +168,14 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             var stopped: TimeEntry? = null
             container.runAction {
-                val id = repo.running(accountId)?.id ?: throw TimeTrackingException("You're not punched in.")
-                repo.punchOut(accountId, time?.let(::todayAt))
+                val running = repo.running(accountId) ?: throw TimeTrackingException("You're not punched in.")
+                val id = running.id
+                // Just after midnight "Stopped at 11 PM" means last night, if the timer was running then.
+                val at = time?.let(::todayAt)?.let { today ->
+                    val yesterday = today - kotlin.time.Duration.parse("24h")
+                    if (today > Clock.System.now() && yesterday >= running.start) yesterday else today
+                }
+                repo.punchOut(accountId, at)
                 stopped = repo.entry(id)
             }
             stopped?.let(onStopped)
@@ -173,10 +183,11 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /** Swipe "Resume": punch in now on the same client, project, task and rate as [entry]. */
-    fun resume(entry: TimeEntry) {
-        savedWork.value = entry.work
-        container.settings.saveWork(accountId, entry.work)
-        act { repo.punchIn(accountId, work = entry.work) }
+    fun resume(entry: TimeEntry) = act {
+        val work = usable(entry.work)
+        savedWork.value = work
+        container.settings.saveWork(accountId, work)
+        repo.punchIn(accountId, work = work)
     }
 
     fun togglePause() = act {
