@@ -198,7 +198,7 @@ data class SafetyCopy(val file: File, val savedAt: kotlinx.datetime.Instant, val
 }
 
 /** Tables whose rows belong to one company (by account_id). */
-private val COMPANY_TABLES = listOf("time_entry", "invoice_item", "invoice_payment", "invoice", "task", "project", "client", "rate", "mileage_rate", "tax_rate")
+private val COMPANY_TABLES = listOf("time_entry", "invoice_item", "invoice_payment", "invoice", "task", "project", "client", "rate", "mileage_rate", "tax_rate", "invoice_template")
 
 /** The backups the Import button understands. */
 enum class ImportKind(val app: String, val file: String, val effect: String) {

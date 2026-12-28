@@ -94,7 +94,7 @@ enum class LogoPosition(val label: String) { Left("Left of my details"), Right("
 data class InvoiceHeader(
     val businessName: String = "",
     val business: com.timewatch.shared.model.ContactInfo = com.timewatch.shared.model.ContactInfo(),
-    val logoPath: String? = null,
+    val logo: com.timewatch.shared.model.LogoImage? = null,
     val logoPosition: LogoPosition = LogoPosition.Left,
     val billTo: com.timewatch.shared.model.ContactInfo = com.timewatch.shared.model.ContactInfo(),
     /** When the invoice was created; null for one not created yet (printed as today). */

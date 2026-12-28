@@ -88,7 +88,7 @@ private enum class Category(val title: String, val summary: String, val icon: Im
     Appearance("Appearance", "Light / dark, colors, language", Icons.Filled.Palette),
     Units("Units & formats", "Currency, week start, day start, 12/24-hour", Icons.Filled.Straighten),
     Timer("Timer & entries", "Stopping the timer, swipe actions", Icons.Filled.Timer),
-    Invoices("Invoices", "Your business, logo, columns and their order", Icons.Filled.Receipt),
+    Invoices("Invoices", "Each company's details, logo and columns", Icons.Filled.Receipt),
     Notifications("Notifications", "Running-timer notification", Icons.Filled.Notifications),
     Backup("Backup & restore", "Companies, export, import, Time Tracker import, wipe", Icons.Filled.Backup),
     About("About", "Version, updates, what's new", Icons.Filled.Info),
@@ -134,7 +134,7 @@ fun SettingsScreen() {
                 Category.Appearance -> AppearancePage(settings, store)
                 Category.Units -> UnitsPage(settings, store)
                 Category.Timer -> TimerPage(settings, store)
-                Category.Invoices -> com.timewatch.app.ui.reports.InvoiceSettingsContent(settings, store)
+                Category.Invoices -> com.timewatch.app.ui.reports.InvoiceSettingsPage(container)
                 Category.Notifications -> SwitchRow(
                     "Timer notification",
                     "While the timer runs: client, project, task, time worked, start and break, with Pause, Stop and Stop & edit",

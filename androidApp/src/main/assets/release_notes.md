@@ -1,3 +1,7 @@
+## 1.2.0
+- Invoices: each company has its own invoice template (name, address, phone, email, logo and columns). Pick the company in Settings › Invoices. Your current details are copied to every company you have, so check each one
+- Invoice templates are now part of backups, so they come along to a new phone
+
 ## 1.1.1
 - Invoices: a running timer no longer adds its pay to a new invoice, and an entry that runs past midnight is billed in full
 - Invoices: the PDF always shows the invoice's own total. If its entries were edited since, the opened invoice says so and Edit offers the new amount. Weekly overtime no longer drops off a saved invoice's PDF, and the PDF made while editing prints the invoice date

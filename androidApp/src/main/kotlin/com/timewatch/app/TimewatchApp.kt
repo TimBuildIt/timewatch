@@ -10,6 +10,7 @@ import com.timewatch.shared.data.TimeEntryRepository
 import com.timewatch.shared.data.LocalDatabase
 import com.timewatch.shared.time.Periods
 import com.timewatch.shared.model.Catalog
+import com.timewatch.shared.model.InvoiceTemplate
 import com.timewatch.shared.model.ServerAccount
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -62,6 +64,33 @@ class AppContainer(context: Context) {
         accounts.ensureDefaultAccount()
         accounts.observe().map { it.ifEmpty { listOf(accounts.ensureDefaultAccount()) } }
             .stateIn(appScope, SharingStarted.Eagerly, accounts.activeAccounts())
+    }
+
+    private val templateStore = com.timewatch.shared.data.InvoiceTemplateRepository(database, ioContext = Dispatchers.IO)
+
+    /** Each company's invoice template, by account id. */
+    val invoiceTemplates: StateFlow<Map<String, InvoiceTemplate>> = run {
+        templateStore.fillMissing { settings.sharedInvoiceTemplate(context) }
+        templateStore.observe().stateIn(appScope, SharingStarted.Eagerly, templateStore.all())
+    }
+
+    // One writer, so quick typing is saved in order and finishes even when the screen closes.
+    private val templateEdits = kotlinx.coroutines.channels.Channel<Pair<String, InvoiceTemplate>>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        .also { edits ->
+            appScope.launch {
+                for ((accountId, template) in edits) {
+                    try {
+                        templateStore.save(accountId, template)
+                    } catch (e: android.database.SQLException) {
+                        android.util.Log.e("Timewatch", "Template save failed", e)
+                        showMessage("Couldn't save the invoice settings: ${e.message}")
+                    }
+                }
+            }
+        }
+
+    fun saveInvoiceTemplate(accountId: String, template: InvoiceTemplate) {
+        templateEdits.trySend(accountId to template)
     }
 
     private fun visibleOf(list: List<ServerAccount>, s: AppSettings) = list.filter { it.id !in s.hiddenAccounts }.ifEmpty { list.take(1) }

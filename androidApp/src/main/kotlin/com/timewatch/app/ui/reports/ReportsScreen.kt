@@ -218,7 +218,8 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
     val report = worked.copy(totalAmountCents = timeCents)
     // The line items and tax, with this time (taxed when the tax applies to time).
     val extras = draftExtras.copy(timeCents = timeCents ?: 0)
-    val options = settings.exportOptions(context, showAmounts, showNotes, extras, catalog.client(clientId)?.contact ?: com.timewatch.shared.model.ContactInfo(), issuedOn, groupBy)
+    val templates by container.invoiceTemplates.collectAsStateWithLifecycle()
+    val options = settings.exportOptions(templates[accountId] ?: com.timewatch.shared.model.InvoiceTemplate(), showAmounts, showNotes, extras, catalog.client(clientId)?.contact ?: com.timewatch.shared.model.ContactInfo(), issuedOn, groupBy)
     val canExport = report.rows.isNotEmpty() || extras.items.isNotEmpty()
     fun create() {
         scope.launch {
@@ -431,7 +432,7 @@ fun InvoiceBuilder(onBack: () -> Unit, preset: com.timewatch.app.InvoiceRequest?
             onClose = { editingEntry = null },
         )
     }
-    if (showSettings) InvoiceSettingsDialog(settings, container.settings) { showSettings = false }
+    if (showSettings) InvoiceSettingsDialog(container, accountId) { showSettings = false }
 
     if (pickRange) {
         DateRangeDialog(

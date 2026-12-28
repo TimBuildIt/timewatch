@@ -1,7 +1,8 @@
 package com.timewatch.app
 
 import com.timewatch.shared.model.ContactInfo
-import com.timewatch.shared.report.InvoiceColumn
+import com.timewatch.shared.model.InvoiceTemplate
+import com.timewatch.shared.model.LogoImage
 import android.content.Context
 import com.timewatch.shared.model.WorkSelection
 import com.timewatch.shared.time.DaySplit
@@ -65,14 +66,6 @@ data class AppSettings(
     val confirmInvoice: Boolean = true,
     /** Show a notification with Pause and Stop while the timer runs. */
     val timerNotification: Boolean = true,
-    /** Invoice PDF columns in order, each shown or hidden. */
-    val invoiceColumns: List<Pair<InvoiceColumn, Boolean>> = defaultInvoiceColumns(),
-    /** Your business on invoices. The logo is a file in the app's storage ([hasLogo]). */
-    val businessName: String = "",
-    val business: ContactInfo = ContactInfo(),
-    val hasLogo: Boolean = false,
-    val printLogo: Boolean = true,
-    val logoPosition: com.timewatch.shared.report.LogoPosition = com.timewatch.shared.report.LogoPosition.Left,
     // Companies
     /** The company the timer and new entries go to (null until first chosen: the first company). */
     val activeAccountId: String? = null,
@@ -83,25 +76,7 @@ data class AppSettings(
     /** Look for a new version when the app opens, at most once a day. */
     val checkUpdates: Boolean = true,
     val companyFilter: String? = null,
-) {
-    val shownInvoiceColumns: List<InvoiceColumn> get() = invoiceColumns.filter { it.second }.map { it.first }
-}
-
-fun defaultInvoiceColumns(): List<Pair<InvoiceColumn, Boolean>> =
-    InvoiceColumn.DEFAULT.map { it to true } + InvoiceColumn.entries.filter { it !in InvoiceColumn.DEFAULT }.map { it to false }
-
-/** "Date,Time,-Client,…": in order, "-" marks hidden. Columns missing from [text] (added later) are appended hidden. */
-private fun parseColumns(text: String?): List<Pair<InvoiceColumn, Boolean>> {
-    if (text.isNullOrBlank()) return defaultInvoiceColumns()
-    val read = text.split(',').mapNotNull { part ->
-        val hidden = part.startsWith("-")
-        InvoiceColumn.entries.firstOrNull { it.name == part.removePrefix("-") }?.let { it to !hidden }
-    }.distinctBy { it.first }
-    return read + InvoiceColumn.entries.filter { c -> read.none { it.first == c } }.map { it to false }
-}
-
-private fun formatColumns(columns: List<Pair<InvoiceColumn, Boolean>>) =
-    columns.joinToString(",") { (c, shown) -> if (shown) c.name else "-${c.name}" }
+)
 
 /**
  * Device preferences (look and feel) and the last-used work selection. These are per-device UI
@@ -131,14 +106,6 @@ class SettingsStore(context: Context) {
             .putString("swipeRight", next.swipeRight.name)
             .putBoolean("confirmInvoice", next.confirmInvoice)
             .putBoolean("timerNotification", next.timerNotification)
-            .putString("invoiceColumns", formatColumns(next.invoiceColumns))
-            .putString("businessName", next.businessName)
-            .putString("businessAddress", next.business.address)
-            .putString("businessPhone", next.business.phone)
-            .putString("businessEmail", next.business.email)
-            .putBoolean("hasLogo", next.hasLogo)
-            .putBoolean("printLogo", next.printLogo)
-            .putString("logoPosition", next.logoPosition.name)
             .putString("activeAccountId", next.activeAccountId)
             .putStringSet("hiddenAccounts", next.hiddenAccounts)
             .putString("companyFilter", next.companyFilter)
@@ -165,20 +132,36 @@ class SettingsStore(context: Context) {
             swipeRight = enumOr(prefs.getString("swipeRight", null), SwipeAction.Resume),
             confirmInvoice = prefs.getBoolean("confirmInvoice", true),
             timerNotification = prefs.getBoolean("timerNotification", true),
-            invoiceColumns = parseColumns(prefs.getString("invoiceColumns", null)),
-            businessName = prefs.getString("businessName", null).orEmpty(),
-            business = ContactInfo(
-                prefs.getString("businessAddress", null).orEmpty(),
-                prefs.getString("businessPhone", null).orEmpty(),
-                prefs.getString("businessEmail", null).orEmpty(),
-            ),
-            hasLogo = prefs.getBoolean("hasLogo", false),
-            printLogo = prefs.getBoolean("printLogo", true),
-            logoPosition = enumOr(prefs.getString("logoPosition", null), com.timewatch.shared.report.LogoPosition.Left),
             activeAccountId = prefs.getString("activeAccountId", null),
             hiddenAccounts = prefs.getStringSet("hiddenAccounts", null)?.toSet().orEmpty(),
             companyFilter = prefs.getString("companyFilter", null),
             checkUpdates = prefs.getBoolean("checkUpdates", true),
+        )
+    }
+
+    /**
+     * The one template every company shared up to 1.1.1. Never written any more; companies without a
+     * template of their own (after updating, or in an older backup) start from it.
+     */
+    fun sharedInvoiceTemplate(context: Context): InvoiceTemplate {
+        val logoFile = java.io.File(context.filesDir, "invoice_logo.png")
+        val logo = try {
+            if (prefs.getBoolean("hasLogo", false) && logoFile.exists()) LogoImage(logoFile.readBytes()) else null
+        } catch (e: java.io.IOException) {
+            android.util.Log.e("Timewatch", "Old logo couldn't be read", e)
+            null
+        }
+        return InvoiceTemplate(
+            name = prefs.getString("businessName", null).orEmpty(),
+            contact = ContactInfo(
+                prefs.getString("businessAddress", null).orEmpty(),
+                prefs.getString("businessPhone", null).orEmpty(),
+                prefs.getString("businessEmail", null).orEmpty(),
+            ),
+            logo = logo,
+            printLogo = prefs.getBoolean("printLogo", true),
+            logoPosition = enumOr(prefs.getString("logoPosition", null), com.timewatch.shared.report.LogoPosition.Left),
+            columns = InvoiceTemplate.parseColumns(prefs.getString("invoiceColumns", null)),
         )
     }
 

@@ -1,0 +1,20 @@
+-- Schema v12: each company has its own invoice template (it was one app setting for all of them).
+-- The app fills in the existing companies from that setting, which SQL can't read.
+CREATE TABLE invoice_template (
+    -- One per company, so the company is the key (two devices can never make two).
+    account_id TEXT NOT NULL PRIMARY KEY REFERENCES server_account(id),
+    name TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    -- A small PNG (at most 400 px a side).
+    logo BLOB,
+    print_logo INTEGER NOT NULL DEFAULT 1,
+    logo_position TEXT NOT NULL DEFAULT '',
+    -- Columns in order, e.g. "Date,Time,-Client": "-" marks hidden. Empty means the usual ones.
+    columns TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);

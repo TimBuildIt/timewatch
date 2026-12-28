@@ -104,7 +104,7 @@ fun CompaniesSection(container: AppContainer) {
             scope.launch {
                 if (container.runAction { container.accounts.add(name) }) {
                     adding = false
-                    container.showMessage("$name added. Pick it on Home to start tracking for it.")
+                    container.showMessage("$name added. Pick it on Home to start tracking for it. Its address and logo go under Settings › Invoices.")
                 }
             }
         })

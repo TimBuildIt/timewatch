@@ -441,7 +441,8 @@ private fun InvoiceDetails(
     var extras by remember { mutableStateOf(com.timewatch.shared.model.InvoiceExtras()) }
     LaunchedEffect(invoice) { extras = container.invoices.extras(invoice, catalog.taxRate(invoice.taxRateId)?.name.orEmpty()) }
     val settings by container.settings.settings.collectAsStateWithLifecycle()
-    val options = settings.exportOptions(context, invoice.showAmounts, invoice.showNotes, extras, catalog.client(invoice.clientId)?.contact ?: com.timewatch.shared.model.ContactInfo(), invoice.issuedOn, invoice.groupBy)
+    val templates by container.invoiceTemplates.collectAsStateWithLifecycle()
+    val options = settings.exportOptions(templates[invoice.accountId] ?: com.timewatch.shared.model.InvoiceTemplate(), invoice.showAmounts, invoice.showNotes, extras, catalog.client(invoice.clientId)?.contact ?: com.timewatch.shared.model.ContactInfo(), invoice.issuedOn, invoice.groupBy)
 
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {

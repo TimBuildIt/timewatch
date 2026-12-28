@@ -355,7 +355,7 @@ private object TimesheetPdf {
                 val maxText = minOf(220f, usable / 2)
                 val textW = detailLines.maxOfOrNull { (l, p) -> minOf(p.measureText(l), maxText) } ?: 0f
                 val textH = detailLines.sumOf { (_, p) -> if (p === name) 15.0 else 12.0 }.toFloat()
-                val logo = h.logoPath?.let(android.graphics.BitmapFactory::decodeFile)
+                val logo = h.logo?.let { android.graphics.BitmapFactory.decodeByteArray(it.png, 0, it.png.size) }
                 val logoSize = logo?.let { bmp ->
                     val s = minOf(60f / bmp.height, 140f / bmp.width)
                     android.graphics.PointF(bmp.width * s, bmp.height * s)

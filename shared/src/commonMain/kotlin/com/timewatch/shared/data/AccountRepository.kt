@@ -54,6 +54,7 @@ class AccountRepository(
             val id = newId()
             val now = clock.now().toEpochMilliseconds()
             db.serverAccountQueries.insert(id, clean, null, null, now, now)
+            db.invoiceTemplateQueries.insertBlank(id, clean, now)
             id
         }
     }

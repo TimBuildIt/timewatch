@@ -168,7 +168,7 @@ Other changes in 0.6.0, with no schema change:
 
 Migration `6.sqm` adds `address`, `phone`, `email` and `notes` to `client` (all default to empty text, so nothing existing changes). The shared model holds them as `ContactInfo`. Address, phone and email print under "Bill to" on invoices.
 
-Invoice settings live in app settings, not the database, because they belong to this install rather than to a company's synced data:
+(Until 1.2.0; the template now belongs to each company, see section 31.) Invoice settings live in app settings, not the database, because they belong to this install rather than to a company's synced data:
 
 - **Columns:** `InvoiceColumn` (shared `report` package) lists every column the PDF can print. Settings store the order and visibility as one string such as `Date,Time,-Client,…` ("-" means hidden), so new columns can be added later without losing the user's order. `ExportOptions.shownColumns` drops money columns when amounts are hidden. Notes print on a line under each entry instead of in a column.
 - **Business details and logo:** name, address, phone and email are settings. The logo is copied into app storage (`files/invoice_logo.png`), shrunk to 400 px, so the invoice doesn't depend on the original picture staying where it was.
@@ -274,3 +274,10 @@ Migration `8.sqm` is additive. It adds `archived` to client, project and task, a
 - **Overlap checks for a running entry** go up to now rather than forever, so planned entries don't block the timer.
 - **Safety copies** (`files/backups`) are listed under Backup & restore, trimmed to the newest 10 after each new one is written, and left out of Android's cloud backup (25 MB limit).
 - **Replayed intents.** `MainActivity` ignores its launch intent when Android recreates it or opens it from recent apps, so an old Stop & edit can't stop a newer timer.
+
+## 31. 1.2.0: an invoice template per company
+
+- **Schema v12** (`migrations/11.sqm`): `invoice_template`, one row per company (its key is the account id, so two devices can't make two). It holds the name, address, phone, email, logo (a PNG of at most 400 px, in the row itself), logo position and columns. It is company data: it is in backups, only the exported companies' templates go into a company export, and it can sync with its company later. Wipe keeps it, as it keeps companies.
+- **Companies from before** shared one template in app settings, which SQL can't read. `InvoiceTemplateRepository.fillMissing` runs when the app starts and copies it to every company without a template (also after restoring an older backup), so nobody's invoices change until edited. The old settings are kept and no longer written. A new company starts with only its own name.
+- A PDF always uses the template of the invoice's own company. Changing a template also changes how older invoices of that company print, as before.
+- "Ask before creating an invoice" is still a device setting.

@@ -1,0 +1,36 @@
+-- What a company's invoices look like: its name, address, logo and columns.
+CREATE TABLE invoice_template (
+    -- One per company, so the company is the key (two devices can never make two).
+    account_id TEXT NOT NULL PRIMARY KEY REFERENCES server_account(id),
+    name TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    -- A small PNG (at most 400 px a side).
+    logo BLOB,
+    print_logo INTEGER NOT NULL DEFAULT 1,
+    logo_position TEXT NOT NULL DEFAULT '',
+    -- Columns in order, e.g. "Date,Time,-Client": "-" marks hidden. Empty means the usual ones.
+    columns TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    pending_sync INTEGER NOT NULL DEFAULT 1
+);
+
+selectAll:
+SELECT * FROM invoice_template WHERE deleted_at IS NULL;
+
+accountsWithout:
+SELECT id FROM server_account
+WHERE deleted_at IS NULL AND id NOT IN (SELECT account_id FROM invoice_template);
+
+insertBlank:
+INSERT OR IGNORE INTO invoice_template (account_id, name, created_at, updated_at)
+VALUES (:accountId, :name, :now, :now);
+
+update:
+UPDATE invoice_template
+SET name = :name, address = :address, phone = :phone, email = :email, logo = :logo, print_logo = :printLogo,
+    logo_position = :logoPosition, columns = :columns, updated_at = :now, deleted_at = NULL, pending_sync = 1
+WHERE account_id = :accountId;
